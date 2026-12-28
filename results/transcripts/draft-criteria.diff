@@ -1,0 +1,262 @@
+diff --git a/server/src/main/java/quiz/Api.java b/server/src/main/java/quiz/Api.java
+index 1d03ef5..09c6ca7 100644
+--- a/server/src/main/java/quiz/Api.java
++++ b/server/src/main/java/quiz/Api.java
+@@ -6,6 +6,7 @@ import org.springframework.http.HttpStatus;
+ import org.springframework.web.bind.annotation.GetMapping;
+ import org.springframework.web.bind.annotation.PathVariable;
+ import org.springframework.web.bind.annotation.PostMapping;
++import org.springframework.web.bind.annotation.PutMapping;
+ import org.springframework.web.bind.annotation.RequestBody;
+ import org.springframework.web.bind.annotation.RequestMapping;
+ import org.springframework.web.bind.annotation.ResponseStatus;
+@@ -43,12 +44,22 @@ public class Api {
+     return attempts.show(who.getName(), id);
+   }
+ 
++  @PutMapping("/attempts/{id}/draft")
++  @ResponseStatus(HttpStatus.NO_CONTENT)
++  void draft(Principal who, @PathVariable long id, @RequestBody Submission body) {
++    attempts.draft(who.getName(), id, answers(body));
++  }
++
+   @PostMapping("/attempts/{id}/submit")
+   Views.Result submit(Principal who, @PathVariable long id, @RequestBody Submission body) {
++    return attempts.submit(who.getName(), id, answers(body));
++  }
++
++  private static List<Attempts.Answer> answers(Submission body) {
+     if (body.answers == null) {
+       throw Refused.bad("The answers are missing.");
+     }
+-    return attempts.submit(who.getName(), id, body.answers);
++    return body.answers;
+   }
+ 
+   @GetMapping("/attempts/{id}/review")
+diff --git a/server/src/main/java/quiz/Attempts.java b/server/src/main/java/quiz/Attempts.java
+index eb4b8cc..839373a 100644
+--- a/server/src/main/java/quiz/Attempts.java
++++ b/server/src/main/java/quiz/Attempts.java
+@@ -61,7 +61,7 @@ public class Attempts {
+         a.retryOf,
+         a.score != null,
+         asked(id).stream()
+-            .map(q -> new Views.Question(q.id, q.text, choices.get(q.id)))
++            .map(q -> new Views.Question(q.id, q.text, choices.get(q.id), q.chosen))
+             .toList());
+   }
+ 
+@@ -73,6 +73,53 @@ public class Attempts {
+     if (a.score != null) {
+       return new Views.Result(id, a.score, asked.size());
+     }
++    Map<Long, Integer> sent = checked(id, answers);
++    int score = 0;
++    for (Asked q : asked) {
++      // Only the answers in this submission count. A draft answer for a question left out of
++      // it is cleared here and doesn't score.
++      Integer choice = sent.get(q.id);
++      save(id, q.id, choice);
++      if (choice != null && choice == q.right) {
++        score++;
++      }
++    }
++    db.sql("UPDATE attempt SET score = ?, submitted_at = ? WHERE id = ?")
++        .params(score, OffsetDateTime.now(), id)
++        .update();
++    return new Views.Result(id, score, asked.size());
++  }
++
++  /**
++   * Saves the answers without submitting. A draft replaces the whole draft before it, so a
++   * question missing from the new one has no saved answer. If any answer is refused, nothing
++   * changes.
++   */
++  @Transactional
++  public void draft(String learner, long id, List<Answer> answers) {
++    Row a = find(learner, id, true);
++    if (a.score != null) {
++      throw Refused.conflict("This quiz is submitted, so its answers can't change any more.");
++    }
++    Map<Long, Integer> drafted = checked(id, answers);
++    db.sql("UPDATE attempt_question SET chosen = NULL WHERE attempt_id = ?")
++        .param(id)
++        .update();
++    for (var entry : drafted.entrySet()) {
++      save(id, entry.getKey(), entry.getValue());
++    }
++  }
++
++  private void save(long id, long question, Integer choice) {
++    db.sql(
++            "UPDATE attempt_question SET chosen = CAST(? AS INT)"
++                + " WHERE attempt_id = ? AND question_id = ?")
++        .params(choice, id, question)
++        .update();
++  }
++
++  /** Checks the answers of a draft or a submission alike (B4). Returns each question's answer. */
++  private Map<Long, Integer> checked(long id, List<Answer> answers) {
+     Map<Long, List<Views.Choice>> choices = choices(id);
+     Map<Long, Integer> chosen = new HashMap<>();
+     for (Answer answer : answers) {
+@@ -88,22 +135,7 @@ public class Attempts {
+       }
+       chosen.put(answer.questionId, answer.choice);
+     }
+-    int score = 0;
+-    for (Asked q : asked) {
+-      Integer choice = chosen.get(q.id);
+-      if (choice != null) {
+-        db.sql("UPDATE attempt_question SET chosen = ? WHERE attempt_id = ? AND question_id = ?")
+-            .params(choice, id, q.id)
+-            .update();
+-        if (choice == q.right) {
+-          score++;
+-        }
+-      }
+-    }
+-    db.sql("UPDATE attempt SET score = ?, submitted_at = ? WHERE id = ?")
+-        .params(score, OffsetDateTime.now(), id)
+-        .update();
+-    return new Views.Result(id, score, asked.size());
++    return chosen;
+   }
+ 
+   @Transactional(readOnly = true)
+diff --git a/server/src/main/java/quiz/Views.java b/server/src/main/java/quiz/Views.java
+index adb4433..61de929 100644
+--- a/server/src/main/java/quiz/Views.java
++++ b/server/src/main/java/quiz/Views.java
+@@ -10,7 +10,8 @@ public interface Views {
+ 
+   record Choice(int place, String text) {}
+ 
+-  record Question(long id, String text, List<Choice> choices) {}
++  /** `chosen` is the saved answer (a draft or the submitted one), null if there is none. */
++  record Question(long id, String text, List<Choice> choices, Integer chosen) {}
+ 
+   record Attempt(
+       long id, String title, Long retryOf, boolean submitted, List<Question> questions) {}
+diff --git a/server/src/test/java/quiz/ApiTest.java b/server/src/test/java/quiz/ApiTest.java
+index bc90960..9505964 100644
+--- a/server/src/test/java/quiz/ApiTest.java
++++ b/server/src/test/java/quiz/ApiTest.java
+@@ -5,6 +5,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
+ import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
++import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+ 
+ import java.util.ArrayList;
+ import java.util.HashSet;
+@@ -53,6 +54,26 @@ class ApiTest {
+         .getResponse();
+   }
+ 
++  private MockHttpServletResponse draft(String who, long id, String body) throws Exception {
++    return web.perform(
++            put("/api/attempts/" + id + "/draft")
++                .with(user(who))
++                .with(csrf())
++                .contentType(MediaType.APPLICATION_JSON)
++                .content(body))
++        .andReturn()
++        .getResponse();
++  }
++
++  /** The saved choice of each question in quiz order, null where there is none. */
++  private List<Integer> saved(long id) throws Exception {
++    var out = new ArrayList<Integer>();
++    for (JsonNode q : body(read("ada", "/attempts/" + id)).get("questions")) {
++      out.add(q.get("chosen").isNull() ? null : q.get("chosen").asInt());
++    }
++    return out;
++  }
++
+   private JsonNode body(MockHttpServletResponse r) throws Exception {
+     return json.readTree(r.getContentAsString());
+   }
+@@ -117,7 +138,8 @@ class ApiTest {
+       assertThat(text.toLowerCase()).doesNotContain("right", "explanation", "denominator");
+     }
+     JsonNode q = body(r).get("questions").get(0);
+-    assertThat(new HashSet<>(q.propertyNames())).isEqualTo(new HashSet<>(List.of("id", "text", "choices")));
++    assertThat(new HashSet<>(q.propertyNames()))
++        .isEqualTo(new HashSet<>(List.of("id", "text", "choices", "chosen")));
+   }
+ 
+   @Test
+@@ -212,6 +234,71 @@ class ApiTest {
+     assertThat(submit(id, answers(101, 2))).isEqualTo(1);
+   }
+ 
++  // --- Drafts: answers saved with PUT /attempts/{id}/draft, not submitted
++
++  @Test
++  void draft1_a_question_without_a_saved_answer_has_null() throws Exception {
++    long id = start("ada");
++    assertThat(saved(id)).containsExactly(null, null, null, null, null);
++    assertThat(draft("ada", id, answers(101, 2, 103, 0)).getStatus()).isEqualTo(204);
++    assertThat(saved(id)).containsExactly(2, null, null, null, null);
++  }
++
++  @Test
++  void draft2_a_new_draft_replaces_the_whole_draft_before_it() throws Exception {
++    long id = start("ada");
++    assertThat(draft("ada", id, answers(101, 2, 102, 3, 103, 4)).getStatus()).isEqualTo(204);
++    assertThat(saved(id)).containsExactly(2, 3, 4, null, null);
++    assertThat(draft("ada", id, answers(104, 1)).getStatus()).isEqualTo(204);
++    assertThat(saved(id)).containsExactly(null, null, null, 1, null);
++  }
++
++  @Test
++  void draft3_a_refused_draft_leaves_the_old_draft() throws Exception {
++    long id = start("ada");
++    assertThat(draft("ada", id, answers(101, 2, 102, 3)).getStatus()).isEqualTo(204);
++    for (String bad :
++        List.of(
++            answers(103, 1, 201, 1), // a question of another quiz
++            answers(103, 1, 9999, 1),
++            answers(103, 5), // there are four choices
++            answers(103, -1),
++            answers(103, 1, 103, 2),
++            "{\"answers\": [null]}",
++            "{\"answers\": [{\"choice\": 2}]}",
++            "{\"answers\": null}",
++            "{}",
++            "not json")) {
++      problem(draft("ada", id, bad), 400);
++    }
++    assertThat(saved(id)).containsExactly(2, 3, null, null, null);
++  }
++
++  @Test
++  void draft4_after_submitting_no_draft_and_another_learner_gets_404() throws Exception {
++    long id = start("ada");
++    submit(id, answers(101, 2));
++    problem(draft("ada", id, answers(102, 2)), 409);
++    assertThat(saved(id)).containsExactly(2, null, null, null, null);
++
++    long open = start("ada");
++    same(draft("ben", open, answers(101, 2)), draft("ben", 999999, answers(101, 2)));
++    same(draft("ben", id, answers(102, 2)), draft("ben", 999999, answers(102, 2)));
++    assertThat(saved(open)).containsExactly(null, null, null, null, null);
++  }
++
++  @Test
++  void draft5_submitting_counts_only_the_answers_in_the_submission() throws Exception {
++    long id = start("ada");
++    draft("ada", id, answers(101, 2, 102, 2, 103, 2, 104, 2, 105, 2));
++    assertThat(submit(id, answers(101, 2))).isEqualTo(1);
++    assertThat(body(read("ada", "/attempts/" + id + "/review")).get("missed").size()).isEqualTo(4);
++
++    long other = start("ada");
++    draft("ada", other, answers(101, 2, 102, 2, 103, 2, 104, 2, 105, 2));
++    assertThat(submit(other, answers())).isZero();
++  }
++
+   // --- C. Review
+ 
+   @Test

@@ -1,0 +1,855 @@
+[
+ {
+  "type": "prompt",
+  "content": "Add PUT /api/attempts/{id}/draft to the server. It has the same body as submit, saves the answers without submitting, and answers 204. GET /api/attempts/{id} then returns the saved choice of each question as `chosen`."
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "tool_use",
+    "id": "toolu_016KXbUpNZqkTHE2MbAEXKaP",
+    "name": "Bash",
+    "input": {
+     "command": "git status --short && find . -path ./.git -prune -o -type f -print | head -100",
+     "description": "List repository files and status"
+    },
+    "caller": {
+     "type": "direct"
+    }
+   }
+  ]
+ },
+ {
+  "type": "user",
+  "content": [
+   {
+    "tool_use_id": "toolu_016KXbUpNZqkTHE2MbAEXKaP",
+    "type": "tool_result",
+    "content": "./LICENSE\n./Makefile\n./.gitignore\n./server/pom.xml\n./server/src/main/resources/schema.sql\n./server/src/main/resources/application.properties\n./server/src/test/java/quiz/ApiTest.java\n./server/src/main/resources/static/index.html\n./server/src/main/resources/quizzes/2-water.json\n./server/src/main/resources/quizzes/1-fractions.json\n./server/src/main/resources/quizzes/3-programs.json\n./server/src/main/java/quiz/Seed.java\n./server/src/main/java/quiz/Refused.java\n./server/src/main/java/quiz/Security.java\n./server/src/main/java/quiz/Attempts.java\n./server/src/main/java/quiz/Errors.java\n./server/src/main/java/quiz/App.java\n./server/src/main/java/quiz/Api.java\n./server/src/main/java/quiz/Views.java\n./server/src/main/resources/static/assets/index-CflTGDK6.js\n./server/src/main/resources/static/assets/index-JGcimA-M.css",
+    "is_error": false
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "tool_use",
+    "id": "toolu_013nWgo4Dk7kEu2voXqdbarP",
+    "name": "Read",
+    "input": {
+     "file_path": "/private/work/server/src/main/java/quiz/Api.java"
+    },
+    "caller": {
+     "type": "direct"
+    }
+   }
+  ]
+ },
+ {
+  "type": "user",
+  "content": [
+   {
+    "tool_use_id": "toolu_013nWgo4Dk7kEu2voXqdbarP",
+    "type": "tool_result",
+    "content": "1\tpackage quiz;\n2\t\n3\timport java.security.Principal;\n4\timport java.util.List;\n5\timport org.springframework.http.HttpStatus;\n6\timport org.springframework.web.bind.annotation.GetMapping;\n7\timport org.springframework.web.bind.annotation.PathVariable;\n8\timport org.springframework.web.bind.annotation.PostMapping;\n9\timport org.springframework.web.bind.annotation.RequestBody;\n10\timport org.springframework.web.bind.annotation.RequestMapping;\n11\timport org.springframework.web.bind.annotation.ResponseStatus;\n12\timport org.springframework.web.bind.annotation.RestController;\n13\t\n14\t@RestController\n15\t@RequestMapping(\"/api\")\n16\tpublic class Api {\n17\t  private final Attempts attempts;\n18\t\n19\t  Api(Attempts attempts) {\n20\t    this.attempts = attempts;\n21\t  }\n22\t\n23\t  record Submission(List<Attempts.Answer> answers) {}\n24\t\n25\t  @GetMapping(\"/me\")\n26\t  Views.Learner me(Principal who) {\n27\t    return new Views.Learner(who.getName());\n28\t  }\n29\t\n30\t  @GetMapping(\"/quizzes\")\n31\t  List<Views.QuizLine> quizzes() {\n32\t    return attempts.quizzes();\n33\t  }\n34\t\n35\t  @PostMapping(\"/quizzes/{id}/attempts\")\n36\t  @ResponseStatus(HttpStatus.CREATED)\n37\t  Views.Attempt start(Principal who, @PathVariable long id) {\n38\t    return attempts.start(who.getName(), id);\n39\t  }\n40\t\n41\t  @GetMapping(\"/attempts/{id}\")\n42\t  Views.Attempt show(Principal who, @PathVariable long id) {\n43\t    return attempts.show(who.getName(), id);\n44\t  }\n45\t\n46\t  @PostMapping(\"/attempts/{id}/submit\")\n47\t  Views.Result submit(Principal who, @PathVariable long id, @RequestBody Submission body) {\n48\t    if (body.answers == null) {\n49\t      throw Refused.bad(\"The answers are missing.\");\n50\t    }\n51\t    return attempts.submit(who.getName(), id, body.answers);\n52\t  }\n53\t\n54\t  @GetMapping(\"/attempts/{id}/review\")\n55\t  Views.Review review(Principal who, @PathVariable long id) {\n56\t    return attempts.review(who.getName(), id);\n57\t  }\n58\t\n59\t  @PostMapping(\"/attempts/{id}/retry\")\n60\t  Views.Attempt retry(Principal who, @PathVariable long id) {\n61\t    return attempts.retry(who.getName(), id);\n62\t  }\n63\t}\n64\t"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "tool_use",
+    "id": "toolu_01BmTibMwtAiFmJMrnTVJwy5",
+    "name": "Read",
+    "input": {
+     "file_path": "/private/work/server/src/main/java/quiz/Attempts.java"
+    },
+    "caller": {
+     "type": "direct"
+    }
+   }
+  ]
+ },
+ {
+  "type": "user",
+  "content": [
+   {
+    "tool_use_id": "toolu_01BmTibMwtAiFmJMrnTVJwy5",
+    "type": "tool_result",
+    "content": "1\tpackage quiz;\n2\t\n3\timport java.time.OffsetDateTime;\n4\timport java.util.ArrayList;\n5\timport java.util.HashMap;\n6\timport java.util.List;\n7\timport java.util.Map;\n8\timport org.springframework.http.HttpStatus;\n9\timport org.springframework.jdbc.core.simple.JdbcClient;\n10\timport org.springframework.jdbc.support.GeneratedKeyHolder;\n11\timport org.springframework.stereotype.Service;\n12\timport org.springframework.transaction.annotation.Transactional;\n13\t\n14\t/** Taking, scoring, reviewing and retrying. Every method checks whose attempt it is (E2). */\n15\t@Service\n16\tpublic class Attempts {\n17\t  private final JdbcClient db;\n18\t\n19\t  Attempts(JdbcClient db) {\n20\t    this.db = db;\n21\t  }\n22\t\n23\t  record Answer(long questionId, Integer choice) {}\n24\t\n25\t  private record Row(long id, long quizId, String title, Long retryOf, Integer score) {}\n26\t\n27\t  private record Asked(long id, String text, String explanation, int right, Integer chosen) {}\n28\t\n29\t  public List<Views.QuizLine> quizzes() {\n30\t    return db.sql(\n31\t            \"\"\"\n32\t            SELECT q.id, q.title, count(*) AS questions\n33\t            FROM quiz q JOIN question n ON n.quiz_id = q.id\n34\t            GROUP BY q.id, q.title ORDER BY q.id\"\"\")\n35\t        .query(Views.QuizLine.class)\n36\t        .list();\n37\t  }\n38\t\n39\t  @Transactional\n40\t  public Views.Attempt start(String learner, long quiz) {\n41\t    if (db.sql(\"SELECT count(*) FROM quiz WHERE id = ?\").param(quiz).query(Long.class).single()\n42\t        == 0) {\n43\t      throw new Refused(HttpStatus.NOT_FOUND, \"This quiz doesn't exist.\");\n44\t    }\n45\t    long id = insert(learner, quiz, null);\n46\t    db.sql(\n47\t            \"INSERT INTO attempt_question (attempt_id, question_id)\"\n48\t                + \" SELECT ?, id FROM question WHERE quiz_id = ?\")\n49\t        .params(id, quiz)\n50\t        .update();\n51\t    return show(learner, id);\n52\t  }\n53\t\n54\t  @Transactional(readOnly = true)\n55\t  public Views.Attempt show(String learner, long id) {\n56\t    Row a = find(learner, id, false);\n57\t    Map<Long, List<Views.Choice>> choices = choices(id);\n58\t    return new Views.Attempt(\n59\t        a.id,\n60\t        a.title,\n61\t        a.retryOf,\n62\t        a.score != null,\n63\t        asked(id).stream()\n64\t            .map(q -> new Views.Question(q.id, q.text, choices.get(q.id)))\n65\t            .toList());\n66\t  }\n67\t\n68\t  /** The first submission counts. The row lock makes a second one wait and then see it (B3). */\n69\t  @Transactional\n70\t  public Views.Result submit(String learner, long id, List<Answer> answers) {\n71\t    Row a = find(learner, id, true);\n72\t    List<Asked> asked = asked(id);\n73\t    if (a.score != null) {\n74\t      return new Views.Result(id, a.score, asked.size());\n75\t    }\n76\t    Map<Long, List<Views.Choice>> choices = choices(id);\n77\t    Map<Long, Integer> chosen = new HashMap<>();\n78\t    for (Answer answer : answers) {\n79\t      if (answer == null || !choices.containsKey(answer.questionId)) {\n80\t        throw Refused.bad(\"One of the answers belongs to a question that isn't in this quiz.\");\n81\t      }\n82\t      if (chosen.containsKey(answer.questionId)) {\n83\t        throw Refused.bad(\"There are two answers to the same question.\");\n84\t      }\n85\t      if (answer.choice != null\n86\t          && choices.get(answer.questionId).stream().noneMatch(c -> c.place() == answer.choice)) {\n87\t        throw Refused.bad(\"One of the answers isn't a choice of its question.\");\n88\t      }\n89\t      chosen.put(answer.questionId, answer.choice);\n90\t    }\n91\t    int score = 0;\n92\t    for (Asked q : asked) {\n93\t      Integer choice = chosen.get(q.id);\n94\t      if (choice != null) {\n95\t        db.sql(\"UPDATE attempt_question SET chosen = ? WHERE attempt_id = ? AND question_id = ?\")\n96\t            .params(choice, id, q.id)\n97\t            .update();\n98\t        if (choice == q.right) {\n99\t          score++;\n100\t        }\n101\t      }\n102\t    }\n103\t    db.sql(\"UPDATE attempt SET score = ?, submitted_at = ? WHERE id = ?\")\n104\t        .params(score, OffsetDateTime.now(), id)\n105\t        .update();\n106\t    return new Views.Result(id, score, asked.size());\n107\t  }\n108\t\n109\t  @Transactional(readOnly = true)\n110\t  public Views.Review review(String learner, long id) {\n111\t    Row a = find(learner, id, false);\n112\t    if (a.score == null) {\n113\t      throw Refused.conflict(\"Submit this quiz first, then you can review it.\");\n114\t    }\n115\t    Map<Long, List<Views.Choice>> choices = choices(id);\n116\t    List<Asked> asked = asked(id);\n117\t    List<Views.Missed> missed =\n118\t        missed(asked).stream()\n119\t            .map(\n120\t                q ->\n121\t                    new Views.Missed(\n122\t                        q.id, q.text, choices.get(q.id), q.chosen, q.right, q.explanation))\n123\t            .toList();\n124\t    return new Views.Review(id, a.title, a.retryOf, a.score, asked.size(), missed);\n125\t  }\n126\t\n127\t  /** The row lock on the old attempt makes a second request wait and find the first retry (D4). */\n128\t  @Transactional\n129\t  public Views.Attempt retry(String learner, long id) {\n130\t    Row a = find(learner, id, true);\n131\t    if (a.score == null) {\n132\t      throw Refused.conflict(\"Submit this quiz first, then you can retry what you missed.\");\n133\t    }\n134\t    List<Asked> missed = missed(asked(id));\n135\t    if (missed.isEmpty()) {\n136\t      throw Refused.conflict(\"You missed nothing, so there is nothing to retry.\");\n137\t    }\n138\t    var before =\n139\t        db.sql(\"SELECT id FROM attempt WHERE retry_of = ?\").param(id).query(Long.class).optional();\n140\t    if (before.isPresent()) {\n141\t      return show(learner, before.get());\n142\t    }\n143\t    long next = insert(learner, a.quizId, id);\n144\t    for (Asked q : missed) {\n145\t      db.sql(\"INSERT INTO attempt_question (attempt_id, question_id) VALUES (?, ?)\")\n146\t          .params(next, q.id)\n147\t          .update();\n148\t    }\n149\t    return show(learner, next);\n150\t  }\n151\t\n152\t  private static List<Asked> missed(List<Asked> asked) {\n153\t    return asked.stream().filter(q -> q.chosen == null || q.chosen != q.right).toList();\n154\t  }\n155\t\n156\t  private Row find(String learner, long id, boolean lock) {\n157\t    if (lock) {\n158\t      db.sql(\"SELECT id FROM attempt WHERE id = ? FOR UPDATE\").param(id).query(Long.class).list();\n159\t    }\n160\t    return db.sql(\n161\t            \"\"\"\n162\t            SELECT a.id, a.quiz_id, q.title, a.retry_of, a.score\n163\t            FROM attempt a JOIN quiz q ON q.id = a.quiz_id JOIN learner l ON l.id = a.learner_id\n164\t            WHERE a.id = ? AND l.name = ?\"\"\")\n165\t        .params(id, learner)\n166\t        .query(Row.class)\n167\t        .optional()\n168\t        .orElseThrow(Refused::noSuchAttempt);\n169\t  }\n170\t\n171\t  private long insert(String learner, long quiz, Long retryOf) {\n172\t    var key = new GeneratedKeyHolder();\n173\t    db.sql(\n174\t            \"INSERT INTO attempt (learner_id, quiz_id, retry_of)\"\n175\t                + \" SELECT id, :quiz, CAST(:retryOf AS BIGINT) FROM learner WHERE name = :name\")\n176\t        .param(\"quiz\", quiz)\n177\t        .param(\"retryOf\", retryOf)\n178\t        .param(\"name\", learner)\n179\t        .update(key, \"id\");\n180\t    return key.getKeyAs(Long.class);\n181\t  }\n182\t\n183\t  private List<Asked> asked(long attempt) {\n184\t    return db.sql(\n185\t            \"\"\"\n186\t            SELECT q.id, q.text, q.explanation, q.right_choice AS \"right\", a.chosen\n187\t            FROM attempt_question a JOIN question q ON q.id = a.question_id\n188\t            WHERE a.attempt_id = ? ORDER BY q.place\"\"\")\n189\t        .param(attempt)\n190\t        .query(Asked.class)\n191\t        .list();\n192\t  }\n193\t\n194\t  private Map<Long, List<Views.Choice>> choices(long attempt) {\n195\t    Map<Long, List<Views.Choice>> out = new HashMap<>();\n196\t    db.sql(\n197\t            \"\"\"\n198\t            SELECT c.question_id, c.place, c.text\n199\t            FROM attempt_question a JOIN choice c ON c.question_id = a.question_id\n200\t            WHERE a.attempt_id = ? ORDER BY c.question_id, c.place\"\"\")\n201\t        .param(attempt)\n202\t        .query(\n203\t            (r, n) ->\n204\t                out.computeIfAbsent(r.getLong(1), k -> new ArrayList<>())\n205\t                    .add(new Views.Choice(r.getInt(2), r.getString(3))))\n206\t        .list();\n207\t    return out;\n208\t  }\n209\t}\n210\t"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "tool_use",
+    "id": "toolu_018ckVb3FKRNtcsuAruDNYuR",
+    "name": "Read",
+    "input": {
+     "file_path": "/private/work/server/src/main/resources/schema.sql"
+    },
+    "caller": {
+     "type": "direct"
+    }
+   }
+  ]
+ },
+ {
+  "type": "user",
+  "content": [
+   {
+    "tool_use_id": "toolu_018ckVb3FKRNtcsuAruDNYuR",
+    "type": "tool_result",
+    "content": "1\tCREATE TABLE IF NOT EXISTS learner (\n2\t    id       BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,\n3\t    name     VARCHAR(50)  NOT NULL UNIQUE,\n4\t    password VARCHAR(100) NOT NULL\n5\t);\n6\tCREATE TABLE IF NOT EXISTS quiz (\n7\t    id    BIGINT PRIMARY KEY,\n8\t    title VARCHAR(200) NOT NULL\n9\t);\n10\tCREATE TABLE IF NOT EXISTS question (\n11\t    id          BIGINT PRIMARY KEY,\n12\t    quiz_id     BIGINT        NOT NULL REFERENCES quiz,\n13\t    place       INT           NOT NULL,\n14\t    text        VARCHAR(1000) NOT NULL,\n15\t    explanation VARCHAR(2000) NOT NULL,\n16\t    right_choice INT          NOT NULL,\n17\t    UNIQUE (quiz_id, place)\n18\t);\n19\tCREATE TABLE IF NOT EXISTS choice (\n20\t    question_id BIGINT       NOT NULL REFERENCES question,\n21\t    place       INT          NOT NULL,\n22\t    text        VARCHAR(500) NOT NULL,\n23\t    PRIMARY KEY (question_id, place)\n24\t);\n25\tCREATE TABLE IF NOT EXISTS attempt (\n26\t    id           BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,\n27\t    learner_id   BIGINT NOT NULL REFERENCES learner,\n28\t    quiz_id      BIGINT NOT NULL REFERENCES quiz,\n29\t    retry_of     BIGINT UNIQUE REFERENCES attempt, -- D4: one retry for each attempt\n30\t    submitted_at TIMESTAMP WITH TIME ZONE,\n31\t    score        INT\n32\t);\n33\tCREATE TABLE IF NOT EXISTS attempt_question (\n34\t    attempt_id  BIGINT NOT NULL REFERENCES attempt,\n35\t    question_id BIGINT NOT NULL REFERENCES question,\n36\t    chosen      INT, -- NULL: skipped, or not submitted yet\n37\t    PRIMARY KEY (attempt_id, question_id),\n38\t    FOREIGN KEY (question_id, chosen) REFERENCES choice (question_id, place)\n39\t);\n40\t"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "tool_use",
+    "id": "toolu_0181H8LGjTjHTAmNQkaqKToe",
+    "name": "Read",
+    "input": {
+     "file_path": "/private/work/server/src/main/java/quiz/Views.java"
+    },
+    "caller": {
+     "type": "direct"
+    }
+   }
+  ]
+ },
+ {
+  "type": "user",
+  "content": [
+   {
+    "tool_use_id": "toolu_0181H8LGjTjHTAmNQkaqKToe",
+    "type": "tool_result",
+    "content": "1\tpackage quiz;\n2\t\n3\timport java.util.List;\n4\t\n5\t/** What the browser gets. `Question` has no right answer on purpose (A2). */\n6\tpublic interface Views {\n7\t  record Learner(String name) {}\n8\t\n9\t  record QuizLine(long id, String title, int questions) {}\n10\t\n11\t  record Choice(int place, String text) {}\n12\t\n13\t  record Question(long id, String text, List<Choice> choices) {}\n14\t\n15\t  record Attempt(\n16\t      long id, String title, Long retryOf, boolean submitted, List<Question> questions) {}\n17\t\n18\t  record Result(long attemptId, int score, int questions) {}\n19\t\n20\t  /** `yours` is null for a skipped question. */\n21\t  record Missed(\n22\t      long questionId,\n23\t      String text,\n24\t      List<Choice> choices,\n25\t      Integer yours,\n26\t      int right,\n27\t      String explanation) {}\n28\t\n29\t  record Review(\n30\t      long attemptId, String title, Long retryOf, int score, int questions, List<Missed> missed) {}\n31\t\n32\t  record Problem(String message) {}\n33\t}\n34\t"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "thinking",
+    "thinking": "",
+    "signature": "CAQS2hMKEAgkGAI4AUIIdGhpbmtpbmcSDJ/FE0ZofB76PV4GGxoMViKO43GdNwmGrVa3IjAUL9zN+oX+COEAJCzpAsE+b2jRXhaXeQUvMZ3U+ee+WRB0doP99k8/KzFfCVgYgu8q9xL6CzBxRfAh9gxdxrT2OX6o+AVpYr0caHRswXiYcgMnMTIrtmAItEpIadeANrDOg5wOcgOOGj4+ADzwiJgUkJEV0dsY4FBP/sdavFFzVYq/cq6Mx3WzzlVFL7/IwJTog1sRpPZSGU7JLcc1XvPkQti1fRk0vLgVqZfB2aFiPpjqtEcaba5Fx/qqHuSehC6Q25TLtiMUZptijq+MG8d0IWdsHAXulgGhlU4PCFFbOvL8lhozyOKOnrJjOkwd9SSIj835h0GxudVWjbpdI0V7rQ1nkDbSgwYHTv9Of1ipNIYXZkr8Sp0AZAiLAgmo9egv462qyVCEownHB30SctWzm86AqDJfme0tsnNJC2noWXx23YgEMo8gwwAbS8c0gq//PTXvX+nfePFjTaX3dV/xEjtWwQCyAxFkc/Fb4Dfh7jqhKXJAetcmeQXmtYLhLOBsDPfnPturnXTXmPfly2olW9WaeQijqBG3eXTucQnyjeUv9qbyH2qvwoQX7/8ZA8k/pWOmy/ieb+yPcJGIeSZKFJ6QPFCXxioyKn/31vL3H7w98/IUcL7ilJgqwPwxz8VZFassYHd99tRKJn0bJQtu7b4pBXpzoKvoyrHLsC/jXHYpcDsRPUp3ixhbWK1G0j+yplDO5iHicFPHzfgal6Wxr7YqddI/9sa68teQsbKY7QGkcqF6oXO8RyYGh9k1zr9zEBEHWGyvCotJqO2VvCQnbrTo6yp3yYbpWzPw/s+fGYxaQlGUNC2wNngSgaqEIOZVIkWVTOqtIw7x+y0JYgzlK2Of43O2IR1C/AjTJGoW8uoJWs0NKiVtLRHGP185h5adiLpCV3nk0r5YLmGgnQWoHaJ7vmkg024Q5LsRiqRSGNRsQVi3ia8nh8crYFTbUbd/YpZcP6phgOtZwC79641kOgTIPco9twVNbR7bDAK/cfYYRrm17+bFquGZnNNun0swODz6iZhslRCzb8f4q6NrBGykgGXzletVFkQPnuqAwgzZzP4/JoRlVfMb+NF5ld896tRh9piKdB1c/5tSSH4FG7xFM1e4ah8veFQC2IoXS+bKiruQ/FZ7DgqAuEfUp5rSDI8XD2Ofj/ak8XejbMNPOW1NAENv/wr8njICr6HxZ1Gk9ysooJppmpbU4sRKupK6405bjFBpemP1fK+qKkSaqzSS7/hJFsZC4nWbyA6d3tmllw6JKvmfdt0h701NIYr3fRxIOaqodJLbdBLyElWsphouZD8bM9Lx3vFTd3fdhu9MLe6Fi5XFy1SZxI5jImsqN5kv5RecEJxNnLnXH0+LTkvYbg64bqXVqXrm3uvZ2wg4SWRKdPnPbMHtPjikCDuDHXXedEJ+6wfs7+N2M/CcUpkU65BWle3Sw0uYA+lov5WagHklUtnQjeZrm6gEOCa07g2Ytvu1kmGw2Z1bujyX9kX4y302YbF3HbQCpKDuzQKe6jtv5Li9a7kWVV4Z6kLhd4ooJTMNw4UE3ubhS9sK+7hutxoi+ciEoTpkY2AD4qDqVPU16sW0HuMlqaa2bhGpr+Y3kHjX5Y4zxibx1HmoUa4/qAdvuMRugWo5jW0Ts7mTgnURE4HxbonwkgI3lW/5IitzKbrHre06PfEimix6S5j62ICRqM4IBWXDrmaSMywLxyXAQ/E7BwSYQMzr5twlc5mBzr5oNEs3Mxka8XlQ6bKm5gyDfeyWsf1A31DInRl9SQ6RbFvPbMSmp9GOvVPjibNDo35I1quTEBqo1REWNDdbMvcezkjo04IWm2o5zHTDEX667tf9IPfKE2GQlKJSOdajyYlKVF0UoFwjWLdGW1mB5Pf2yqaPUiT7uRco4NsMlMBoY4cMwveYdvn12BSHCpULcigB+3scA0FpxBvtWdcGTHpPjfb2P/fS+DYPX72UNhf0Do5kMLU8NVUQjemw8uDqVU/OJvghkLQk5q8QOsuB2evFnaKZ5ztKF1Sf6cHVlwG5Cyfa6dpLiSrzvj86ASHycTlCZsYhQgXNVmfSOb48y2UH4RgMnQRPRYLThPbNFBumL3b9iRYoaG71QnQRAc6PwOCnaZ2UNoGh6CA7EB8eNFmWiL78iCS2kXpdfpXpyph4WRmrUJEosi3OQLF1wezWnh5SiPPHEpS2ITMAYYSyOXmgGjDoVHbtpramU6BzUGQ5ikLUr5gB8cp/T8fdNgQU6Gdan39DU4eCvQyN2KJXGFvsyB46Ox18+In5bfvE1hIlxnpWKzboslCOd/bu+91wHvGAAcHf689N9UWEqmuhkm6XkXt02c0++jH2aTIlb31pZON7ieaT5YqgL/5CuCbXsQtx95oYC/l/OeSQZiza4Gy8YunuvCriABDlutpBkJmbOfpD4GA2+Kp8HMdpEfyh9jjJbRzCCpVHkyBbkPi1Wf70JcFdTcIM/E8raNunU+ksbp8X8Z8168iXT0x0sWd8Q2GxcxP6eC1q8xOZzLZn+HbSsIjd0v+iNS9bx1IFFZZayJn2mH4dCdeJ9oykWsCJtgxuTY8VuIYx2+idmQg/29HDoFcgTIdxzUqyE+1FLjZudvCudq1khzHT8A8GNZWj001KkOtJlwsIUhTpAa7CqsO7wzU9JVf364V98HuIUlB4LqTVOaRHSx0KAF/fQmF+ipCz8gh9wa/Xf902q1kF2fUnMdOhiQ+0410lEfBGz2oxsSF2OE89MpfBnG/Pt7CaG6L2DFkoZUE6m1hIAs+Qqdq5p1OF5q+tfn8vYCOvtO/lepEXBraHLkQJ7/88jXHq10AkbjUFe7YpdSvIFWHa7zMCFgXkrWoABKPtYpVukScYnFTr+YugzUQfMHH3fnwoB+IhCD+Mkw9Ycn9y4+iBYh+21WOTjGXRJ14s7yxYrGUI4TkvFTRT6lforQaEIBAhnyyWb8mvSenJmPoPJ94i5nICKNMxM7b0y5LwO+13DR4pB+mUj5q0qt/nB/2pAFh5USCyzNi2TBY1gL+rTLohBnkyP0qgztoc0if4MJZ50t3IheuXVdSlJtKK7Q4kyUPJ1WtJ1WKR+2Gq1LZw+wIq1Zh2kSauc/8V71Fe++xxe3dy7vR6VgvjkTLs6O1NSy+rTQxdcnz6TSuQatFAZZOrom0fHHGSMDeO5ZB4EYqbT6I8A8kGvhKScEhCaeIVwymLQCirwitjGSRWZUUG+/OL7wqqaAF5yS8dTO5JIH9jQSHFC6ALuUIX+6wHlTEfE54I8wNV31zxrAk67vXCsSi4V5lQRJTmwxgB"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "tool_use",
+    "id": "toolu_01AikG21RSHpGuJv1uRpNJtk",
+    "name": "Read",
+    "input": {
+     "file_path": "/private/work/server/src/main/java/quiz/Refused.java"
+    },
+    "caller": {
+     "type": "direct"
+    }
+   }
+  ]
+ },
+ {
+  "type": "user",
+  "content": [
+   {
+    "tool_use_id": "toolu_01AikG21RSHpGuJv1uRpNJtk",
+    "type": "tool_result",
+    "content": "1\tpackage quiz;\n2\t\n3\timport org.springframework.http.HttpStatus;\n4\t\n5\t/** A request that can't be done. The message is shown to the learner. */\n6\tpublic class Refused extends RuntimeException {\n7\t  final HttpStatus status;\n8\t\n9\t  Refused(HttpStatus status, String message) {\n10\t    super(message);\n11\t    this.status = status;\n12\t  }\n13\t\n14\t  static Refused noSuchAttempt() {\n15\t    return new Refused(HttpStatus.NOT_FOUND, \"This attempt doesn't exist.\");\n16\t  }\n17\t\n18\t  static Refused bad(String message) {\n19\t    return new Refused(HttpStatus.BAD_REQUEST, message);\n20\t  }\n21\t\n22\t  static Refused conflict(String message) {\n23\t    return new Refused(HttpStatus.CONFLICT, message);\n24\t  }\n25\t}\n26\t"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "tool_use",
+    "id": "toolu_01RFCCBNmuW3gywAxiVh7Uif",
+    "name": "Read",
+    "input": {
+     "file_path": "/private/work/server/src/test/java/quiz/ApiTest.java"
+    },
+    "caller": {
+     "type": "direct"
+    }
+   }
+  ]
+ },
+ {
+  "type": "user",
+  "content": [
+   {
+    "tool_use_id": "toolu_01RFCCBNmuW3gywAxiVh7Uif",
+    "type": "tool_result",
+    "content": "1\tpackage quiz;\n2\t\n3\timport static org.assertj.core.api.Assertions.assertThat;\n4\timport static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;\n5\timport static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;\n6\timport static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;\n7\timport static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;\n8\t\n9\timport java.util.ArrayList;\n10\timport java.util.HashSet;\n11\timport java.util.List;\n12\timport java.util.concurrent.Callable;\n13\timport java.util.concurrent.CountDownLatch;\n14\timport java.util.concurrent.Executors;\n15\timport java.util.stream.LongStream;\n16\timport org.junit.jupiter.api.Test;\n17\timport org.junit.jupiter.params.ParameterizedTest;\n18\timport org.junit.jupiter.params.provider.ValueSource;\n19\timport org.springframework.beans.factory.annotation.Autowired;\n20\timport org.springframework.boot.test.context.SpringBootTest;\n21\timport org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;\n22\timport org.springframework.http.MediaType;\n23\timport org.springframework.jdbc.core.simple.JdbcClient;\n24\timport org.springframework.mock.web.MockHttpServletResponse;\n25\timport org.springframework.mock.web.MockHttpSession;\n26\timport org.springframework.test.web.servlet.MockMvc;\n27\timport tools.jackson.databind.JsonNode;\n28\timport tools.jackson.databind.ObjectMapper;\n29\t\n30\t/** Every test names the criterion in ACCEPTANCE.md that it checks. */\n31\t@SpringBootTest(properties = \"spring.datasource.url=jdbc:h2:mem:test;DB_CLOSE_DELAY=-1\")\n32\t@AutoConfigureMockMvc\n33\tclass ApiTest {\n34\t  // Quiz 1 has the questions 101 to 105, and choice 2 is right for each of them.\n35\t  private static final long QUIZ = 1;\n36\t\n37\t  @Autowired MockMvc web;\n38\t  @Autowired JdbcClient db;\n39\t  @Autowired ObjectMapper json;\n40\t\n41\t  private MockHttpServletResponse read(String who, String path) throws Exception {\n42\t    return web.perform(get(\"/api\" + path).with(user(who))).andReturn().getResponse();\n43\t  }\n44\t\n45\t  private MockHttpServletResponse send(String who, String path, String body) throws Exception {\n46\t    return web.perform(\n47\t            post(\"/api\" + path)\n48\t                .with(user(who))\n49\t                .with(csrf())\n50\t                .contentType(MediaType.APPLICATION_JSON)\n51\t                .content(body))\n52\t        .andReturn()\n53\t        .getResponse();\n54\t  }\n55\t\n56\t  private JsonNode body(MockHttpServletResponse r) throws Exception {\n57\t    return json.readTree(r.getContentAsString());\n58\t  }\n59\t\n60\t  private long start(String who) throws Exception {\n61\t    var r = send(who, \"/quizzes/\" + QUIZ + \"/attempts\", \"\");\n62\t    assertThat(r.getStatus()).isEqualTo(201);\n63\t    return body(r).get(\"id\").asLong();\n64\t  }\n65\t\n66\t  /** Pairs of question and choice; 0 stands for a skipped question. */\n67\t  private static String answers(long... pairs) {\n68\t    var out = new ArrayList<String>();\n69\t    for (int i = 0; i < pairs.length; i += 2) {\n70\t      String choice = pairs[i + 1] == 0 ? \"null\" : \"\" + pairs[i + 1];\n71\t      out.add(\"{\\\"questionId\\\": %d, \\\"choice\\\": %s}\".formatted(pairs[i], choice));\n72\t    }\n73\t    return \"{\\\"answers\\\": [\" + String.join(\",\", out) + \"]}\";\n74\t  }\n75\t\n76\t  private int submit(long id, String answers) throws Exception {\n77\t    var r = send(\"ada\", \"/attempts/\" + id + \"/submit\", answers);\n78\t    assertThat(r.getStatus()).as(r.getContentAsString()).isEqualTo(200);\n79\t    return body(r).get(\"score\").asInt();\n80\t  }\n81\t\n82\t  private static List<Long> ids(JsonNode list, String field) {\n83\t    return LongStream.range(0, list.size())\n84\t        .map(i -> list.get((int) i).get(field).asLong())\n85\t        .boxed()\n86\t        .toList();\n87\t  }\n88\t\n89\t  private void problem(MockHttpServletResponse r, int status) throws Exception {\n90\t    assertThat(r.getStatus()).isEqualTo(status);\n91\t    String message = body(r).get(\"message\").asString();\n92\t    assertThat(message).endsWith(\".\").doesNotContain(\"Exception\", \"SELECT\", \"java.\", \"quiz.A\");\n93\t    assertThat(body(r).size()).isEqualTo(1);\n94\t  }\n95\t\n96\t  private long count(String table) {\n97\t    return db.sql(\"SELECT count(*) FROM \" + table).query(Long.class).single();\n98\t  }\n99\t\n100\t  // --- A. Taking a quiz\n101\t\n102\t  @Test\n103\t  void a1_the_list_has_titles_and_numbers_of_questions() throws Exception {\n104\t    JsonNode list = body(read(\"ada\", \"/quizzes\"));\n105\t    assertThat(list.size()).isEqualTo(3);\n106\t    assertThat(list.get(0).get(\"title\").asString()).isEqualTo(\"Fractions and percentages\");\n107\t    assertThat(list.get(0).get(\"questions\").asInt()).isEqualTo(5);\n108\t  }\n109\t\n110\t  @Test\n111\t  void a2_nothing_gives_the_answers_away_before_submitting() throws Exception {\n112\t    var r = send(\"ada\", \"/quizzes/\" + QUIZ + \"/attempts\", \"\");\n113\t    long id = body(r).get(\"id\").asLong();\n114\t    for (String text :\n115\t        List.of(r.getContentAsString(), read(\"ada\", \"/attempts/\" + id).getContentAsString())) {\n116\t      assertThat(text).contains(\"What is 1/2 + 1/3?\");\n117\t      assertThat(text.toLowerCase()).doesNotContain(\"right\", \"explanation\", \"denominator\");\n118\t    }\n119\t    JsonNode q = body(r).get(\"questions\").get(0);\n120\t    assertThat(new HashSet<>(q.propertyNames())).isEqualTo(new HashSet<>(List.of(\"id\", \"text\", \"choices\")));\n121\t  }\n122\t\n123\t  @Test\n124\t  void a4_every_question_has_one_right_choice_that_exists() {\n125\t    assertThat(\n126\t            db.sql(\n127\t                    \"SELECT count(*) FROM question q JOIN choice c\"\n128\t                        + \" ON c.question_id = q.id AND c.place = q.right_choice\")\n129\t                .query(Long.class)\n130\t                .single())\n131\t        .isEqualTo(count(\"question\"));\n132\t  }\n133\t\n134\t  @Test\n135\t  void a_quiz_that_doesnt_exist_is_404() throws Exception {\n136\t    problem(send(\"ada\", \"/quizzes/99/attempts\", \"\"), 404);\n137\t  }\n138\t\n139\t  // --- B. Scoring\n140\t\n141\t  @Test\n142\t  void b1_right_wrong_and_skipped() throws Exception {\n143\t    assertThat(submit(start(\"ada\"), answers(101, 2, 102, 2, 103, 2, 104, 2, 105, 2))).isEqualTo(5);\n144\t    assertThat(submit(start(\"ada\"), answers(101, 1, 102, 1, 103, 1, 104, 1, 105, 1))).isZero();\n145\t    // two right, one wrong, one sent as skipped, one not sent at all\n146\t    assertThat(submit(start(\"ada\"), answers(101, 2, 102, 2, 103, 1, 104, 0))).isEqualTo(2);\n147\t    assertThat(submit(start(\"ada\"), answers())).isZero();\n148\t  }\n149\t\n150\t  @Test\n151\t  void b2_the_browser_cant_set_the_score() throws Exception {\n152\t    long id = start(\"ada\");\n153\t    problem(send(\"ada\", \"/attempts/\" + id + \"/submit\", \"{\\\"answers\\\": [], \\\"score\\\": 5}\"), 400);\n154\t    assertThat(submit(id, answers())).isZero();\n155\t  }\n156\t\n157\t  @Test\n158\t  void b3_submitting_again_returns_the_first_result() throws Exception {\n159\t    long id = start(\"ada\");\n160\t    assertThat(submit(id, answers(101, 2))).isEqualTo(1);\n161\t    String review = read(\"ada\", \"/attempts/\" + id + \"/review\").getContentAsString();\n162\t    assertThat(submit(id, answers(101, 2, 102, 2, 103, 2, 104, 2, 105, 2))).isEqualTo(1);\n163\t    assertThat(read(\"ada\", \"/attempts/\" + id + \"/review\").getContentAsString()).isEqualTo(review);\n164\t  }\n165\t\n166\t  @Test\n167\t  void b3_two_submissions_at_the_same_moment_give_one_result() throws Exception {\n168\t    for (int round = 0; round < 10; round++) {\n169\t      long id = start(\"ada\");\n170\t      List<Integer> scores =\n171\t          together(\n172\t              () -> submit(id, answers(101, 2)),\n173\t              () -> submit(id, answers(101, 2, 102, 2, 103, 2)),\n174\t              () -> submit(id, answers()));\n175\t      assertThat(new HashSet<>(scores)).hasSize(1);\n176\t      JsonNode review = body(read(\"ada\", \"/attempts/\" + id + \"/review\"));\n177\t      assertThat(review.get(\"score\").asInt()).isEqualTo(scores.get(0));\n178\t      assertThat(review.get(\"missed\").size()).isEqualTo(5 - scores.get(0));\n179\t    }\n180\t  }\n181\t\n182\t  @Test\n183\t  void b4_answers_that_dont_fit_are_refused_and_nothing_is_saved() throws Exception {\n184\t    long id = start(\"ada\");\n185\t    for (String bad :\n186\t        List.of(\n187\t            answers(101, 2, 201, 1), // a question of another quiz\n188\t            answers(101, 2, 9999, 1),\n189\t            answers(101, 5), // there are four choices\n190\t            answers(101, -1),\n191\t            answers(101, 2, 101, 1),\n192\t            answers(101, 0, 101, 2),\n193\t            \"{\\\"answers\\\": [null]}\",\n194\t            \"{\\\"answers\\\": [{\\\"choice\\\": 2}]}\",\n195\t            \"{\\\"answers\\\": [{\\\"questionId\\\": 101, \\\"choice\\\": \\\"2\\\"}]}\",\n196\t            \"{\\\"answers\\\": [{\\\"questionId\\\": 101, \\\"choice\\\": 2.7}]}\",\n197\t            \"{\\\"answers\\\": null}\",\n198\t            \"{}\",\n199\t            \"null\",\n200\t            \"not json\")) {\n201\t      var r = send(\"ada\", \"/attempts/\" + id + \"/submit\", bad);\n202\t      assertThat(r.getStatus()).as(bad).isEqualTo(400);\n203\t      problem(r, 400);\n204\t    }\n205\t    assertThat(body(read(\"ada\", \"/attempts/\" + id)).get(\"submitted\").asBoolean()).isFalse();\n206\t    assertThat(\n207\t            db.sql(\"SELECT count(chosen) FROM attempt_question WHERE attempt_id = ?\")\n208\t                .param(id)\n209\t                .query(Long.class)\n210\t                .single())\n211\t        .isZero();\n212\t    assertThat(submit(id, answers(101, 2))).isEqualTo(1);\n213\t  }\n214\t\n215\t  // --- C. Review\n216\t\n217\t  @Test\n218\t  void c1_c2_the_review_shows_every_missed_question_in_order() throws Exception {\n219\t    long id = start(\"ada\");\n220\t    submit(id, answers(105, 1, 103, 2, 102, 4, 101, 2)); // 104 is skipped\n221\t    JsonNode review = body(read(\"ada\", \"/attempts/\" + id + \"/review\"));\n222\t    JsonNode missed = review.get(\"missed\");\n223\t    assertThat(ids(missed, \"questionId\")).containsExactly(102L, 104L, 105L);\n224\t    assertThat(missed.get(0).get(\"yours\").asInt()).isEqualTo(4);\n225\t    assertThat(missed.get(0).get(\"right\").asInt()).isEqualTo(2);\n226\t    assertThat(missed.get(0).get(\"explanation\").asString()).startsWith(\"10% of 80 is 8\");\n227\t    assertThat(missed.get(0).get(\"choices\").size()).isEqualTo(4);\n228\t    assertThat(missed.get(1).get(\"yours\").isNull()).isTrue();\n229\t    assertThat(review.get(\"score\").asInt()).isEqualTo(2);\n230\t    assertThat(review.get(\"questions\").asInt()).isEqualTo(5);\n231\t  }\n232\t\n233\t  @Test\n234\t  void c3_d3_nothing_missed_means_nothing_to_retry() throws Exception {\n235\t    long id = start(\"ada\");\n236\t    submit(id, answers(101, 2, 102, 2, 103, 2, 104, 2, 105, 2));\n237\t    assertThat(body(read(\"ada\", \"/attempts/\" + id + \"/review\")).get(\"missed\").size()).isZero();\n238\t    problem(send(\"ada\", \"/attempts/\" + id + \"/retry\", \"\"), 409);\n239\t  }\n240\t\n241\t  @Test\n242\t  void c4_no_review_and_no_retry_before_submitting() throws Exception {\n243\t    long id = start(\"ada\");\n244\t    problem(read(\"ada\", \"/attempts/\" + id + \"/review\"), 409);\n245\t    problem(send(\"ada\", \"/attempts/\" + id + \"/retry\", \"\"), 409);\n246\t  }\n247\t\n248\t  // --- D. Retry missed\n249\t\n250\t  @Test\n251\t  void d1_d2_d3_retry_only_what_was_missed_until_nothing_is_left() throws Exception {\n252\t    long first = start(\"ada\");\n253\t    submit(first, answers(101, 2, 102, 1, 104, 2, 105, 3));\n254\t    String before = read(\"ada\", \"/attempts/\" + first + \"/review\").getContentAsString();\n255\t    var r = send(\"ada\", \"/attempts/\" + first + \"/retry\", \"\");\n256\t    JsonNode second = body(r);\n257\t    assertThat(ids(second.get(\"questions\"), \"id\")).containsExactly(102L, 103L, 105L);\n258\t    assertThat(second.get(\"retryOf\").asLong()).isEqualTo(first);\n259\t    assertThat(r.getContentAsString().toLowerCase()).doesNotContain(\"explanation\", \"\\\"right\\\"\");\n260\t    long id = second.get(\"id\").asLong();\n261\t    // Questions that aren't part of the retry can't be answered in it.\n262\t    problem(send(\"ada\", \"/attempts/\" + id + \"/submit\", answers(101, 2)), 400);\n263\t    assertThat(submit(id, answers(102, 2, 103, 2))).isEqualTo(2);\n264\t    JsonNode third = body(send(\"ada\", \"/attempts/\" + id + \"/retry\", \"\"));\n265\t    assertThat(ids(third.get(\"questions\"), \"id\")).containsExactly(105L);\n266\t    assertThat(submit(third.get(\"id\").asLong(), answers(105, 2))).isEqualTo(1);\n267\t    problem(send(\"ada\", \"/attempts/\" + third.get(\"id\").asLong() + \"/retry\", \"\"), 409);\n268\t    assertThat(read(\"ada\", \"/attempts/\" + first + \"/review\").getContentAsString())\n269\t        .isEqualTo(before);\n270\t  }\n271\t\n272\t  @Test\n273\t  void d4_asking_twice_gives_the_same_retry() throws Exception {\n274\t    for (int round = 0; round < 10; round++) {\n275\t      long id = start(\"ada\");\n276\t      submit(id, answers());\n277\t      Callable<Long> retry =\n278\t          () -> body(send(\"ada\", \"/attempts/\" + id + \"/retry\", \"\")).get(\"id\").asLong();\n279\t      assertThat(new HashSet<>(together(retry, retry, retry))).hasSize(1);\n280\t      assertThat(\n281\t              db.sql(\"SELECT count(*) FROM attempt WHERE retry_of = ?\")\n282\t                  .param(id)\n283\t                  .query(Long.class)\n284\t                  .single())\n285\t          .isEqualTo(1);\n286\t    }\n287\t  }\n288\t\n289\t  // --- E. Access\n290\t\n291\t  @Test\n292\t  void e1_nothing_without_a_sign_in() throws Exception {\n293\t    long id = start(\"ada\");\n294\t    for (String path : List.of(\"/me\", \"/quizzes\", \"/attempts/\" + id, \"/attempts/\" + id + \"/review\", \"/x\")) {\n295\t      problem(web.perform(get(\"/api\" + path)).andReturn().getResponse(), 401);\n296\t    }\n297\t    for (String path : List.of(\"/quizzes/1/attempts\", \"/attempts/\" + id + \"/submit\")) {\n298\t      problem(web.perform(post(\"/api\" + path).with(csrf())).andReturn().getResponse(), 401);\n299\t    }\n300\t  }\n301\t\n302\t  @Test\n303\t  void e2_another_learners_attempt_looks_like_one_that_doesnt_exist() throws Exception {\n304\t    long hers = start(\"ada\");\n305\t    long done = start(\"ada\");\n306\t    submit(done, answers(101, 2));\n307\t    for (long id : List.of(hers, done)) {\n308\t      for (String path : List.of(\"\", \"/review\")) {\n309\t        same(read(\"ben\", \"/attempts/\" + id + path), read(\"ben\", \"/attempts/999999\" + path));\n310\t      }\n311\t      for (String path : List.of(\"/submit\", \"/retry\")) {\n312\t        same(\n313\t            send(\"ben\", \"/attempts/\" + id + path, answers()),\n314\t            send(\"ben\", \"/attempts/999999\" + path, answers()));\n315\t      }\n316\t    }\n317\t    assertThat(body(read(\"ada\", \"/attempts/\" + hers)).get(\"submitted\").asBoolean()).isFalse();\n318\t  }\n319\t\n320\t  private void same(MockHttpServletResponse a, MockHttpServletResponse b) throws Exception {\n321\t    problem(a, 404);\n322\t    assertThat(a.getContentAsString()).isEqualTo(b.getContentAsString());\n323\t    assertThat(a.getStatus()).isEqualTo(b.getStatus());\n324\t  }\n325\t\n326\t  @Test\n327\t  void e3_changes_need_a_token() throws Exception {\n328\t    long before = count(\"attempt\");\n329\t    problem(\n330\t        web.perform(post(\"/api/quizzes/1/attempts\").with(user(\"ada\"))).andReturn().getResponse(),\n331\t        403);\n332\t    assertThat(count(\"attempt\")).isEqualTo(before);\n333\t  }\n334\t\n335\t  @Test\n336\t  void e4_signing_in_works_and_passwords_are_hashed() throws Exception {\n337\t    assertThat(db.sql(\"SELECT password FROM learner\").query(String.class).list())\n338\t        .hasSize(2)\n339\t        .allMatch(p -> p.startsWith(\"$2\"));\n340\t    problem(login(\"ada\", \"wrong\"), 401);\n341\t    problem(login(\"nobody\", \"ada-demo\"), 401);\n342\t    var session = new MockHttpSession();\n343\t    var r =\n344\t        web.perform(\n345\t                post(\"/api/login\")\n346\t                    .session(session)\n347\t                    .with(csrf())\n348\t                    .param(\"username\", \"ada\")\n349\t                    .param(\"password\", \"ada-demo\"))\n350\t            .andReturn();\n351\t    assertThat(r.getResponse().getStatus()).isEqualTo(204);\n352\t    var mine = (MockHttpSession) r.getRequest().getSession();\n353\t    var me = web.perform(get(\"/api/me\").session(mine)).andReturn().getResponse();\n354\t    assertThat(body(me).get(\"name\").asString()).isEqualTo(\"ada\");\n355\t  }\n356\t\n357\t  private MockHttpServletResponse login(String name, String password) throws Exception {\n358\t    return web.perform(\n359\t            post(\"/api/login\").with(csrf()).param(\"username\", name).param(\"password\", password))\n360\t        .andReturn()\n361\t        .getResponse();\n362\t  }\n363\t\n364\t  // --- F. Errors\n365\t\n366\t  @ParameterizedTest\n367\t  @ValueSource(strings = {\"/attempts/abc\", \"/attempts/99999999999999999999\"})\n368\t  void f1_strange_addresses_get_a_readable_error(String path) throws Exception {\n369\t    problem(read(\"ada\", path), 400);\n370\t  }\n371\t\n372\t  @Test\n373\t  void f1_unknown_addresses_and_methods_too() throws Exception {\n374\t    problem(read(\"ada\", \"/nothing\"), 404);\n375\t    problem(read(\"ada\", \"/attempts/1/submit\"), 405);\n376\t  }\n377\t\n378\t  /** Runs all at the same moment. */\n379\t  @SafeVarargs\n380\t  private static <T> List<T> together(Callable<T>... jobs) throws Exception {\n381\t    var gate = new CountDownLatch(1);\n382\t    try (var pool = Executors.newFixedThreadPool(jobs.length)) {\n383\t      var running = new ArrayList<java.util.concurrent.Future<T>>();\n384\t      for (Callable<T> job : jobs) {\n385\t        running.add(\n386\t            pool.submit(\n387\t                () -> {\n388\t                  gate.await();\n389\t                  return job.call();\n390\t                }));\n391\t      }\n392\t      gate.countDown();\n393\t      var out = new ArrayList<T>();\n394\t      for (var f : running) {\n395\t        out.add(f.get());\n396\t      }\n397\t      return out;\n398\t    }\n399\t  }\n400\t}\n401\t"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "tool_use",
+    "id": "toolu_01NSasBqDDq5xsQqGnrbHxbc",
+    "name": "Bash",
+    "input": {
+     "command": "cat Makefile && which mvn java; git log --oneline | head -3",
+     "description": "Show Makefile and check build tools"
+    },
+    "caller": {
+     "type": "direct"
+    }
+   }
+  ]
+ },
+ {
+  "type": "user",
+  "content": [
+   {
+    "tool_use_id": "toolu_01NSasBqDDq5xsQqGnrbHxbc",
+    "type": "tool_result",
+    "content": ".PHONY: test\n\ntest:\n\tcd server && mvn -B -q test\n/usr/local/bin/mvn\n/usr/bin/java\n2fc2714 start",
+    "is_error": false
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "thinking",
+    "thinking": "",
+    "signature": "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"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "tool_use",
+    "id": "toolu_01GeBXdcTatSzZT8YgkdxKei",
+    "name": "Read",
+    "input": {
+     "file_path": "/private/work/server/src/main/java/quiz/Security.java"
+    },
+    "caller": {
+     "type": "direct"
+    }
+   }
+  ]
+ },
+ {
+  "type": "user",
+  "content": [
+   {
+    "tool_use_id": "toolu_01GeBXdcTatSzZT8YgkdxKei",
+    "type": "tool_result",
+    "content": "1\tpackage quiz;\n2\t\n3\timport jakarta.servlet.http.HttpServletResponse;\n4\timport java.io.IOException;\n5\timport org.springframework.context.annotation.Bean;\n6\timport org.springframework.context.annotation.Configuration;\n7\timport org.springframework.http.HttpMethod;\n8\timport org.springframework.jdbc.core.simple.JdbcClient;\n9\timport org.springframework.security.config.annotation.web.builders.HttpSecurity;\n10\timport org.springframework.security.core.userdetails.User;\n11\timport org.springframework.security.core.userdetails.UserDetailsService;\n12\timport org.springframework.security.core.userdetails.UsernameNotFoundException;\n13\timport org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;\n14\timport org.springframework.security.crypto.password.PasswordEncoder;\n15\timport org.springframework.security.web.SecurityFilterChain;\n16\timport org.springframework.security.web.csrf.CsrfToken;\n17\timport org.springframework.web.bind.annotation.GetMapping;\n18\timport org.springframework.web.bind.annotation.RestController;\n19\t\n20\t/** A session cookie after signing in, and a CSRF token for every change. */\n21\t@Configuration\n22\tpublic class Security {\n23\t  @Bean\n24\t  PasswordEncoder passwords() {\n25\t    return new BCryptPasswordEncoder();\n26\t  }\n27\t\n28\t  @Bean\n29\t  UserDetailsService learners(JdbcClient db) {\n30\t    return name ->\n31\t        db.sql(\"SELECT name, password FROM learner WHERE name = ?\")\n32\t            .param(name)\n33\t            .query((r, n) -> User.withUsername(r.getString(1)).password(r.getString(2)).build())\n34\t            .optional()\n35\t            .orElseThrow(() -> new UsernameNotFoundException(\"unknown\"));\n36\t  }\n37\t\n38\t  @Bean\n39\t  SecurityFilterChain rules(HttpSecurity http) throws Exception {\n40\t    return http.authorizeHttpRequests(\n41\t            a ->\n42\t                a.requestMatchers(\"/api/csrf\", \"/api/login\")\n43\t                    .permitAll()\n44\t                    .requestMatchers(\"/api/**\")\n45\t                    .authenticated()\n46\t                    .requestMatchers(HttpMethod.GET, \"/\", \"/index.html\", \"/assets/**\")\n47\t                    .permitAll()\n48\t                    .anyRequest()\n49\t                    .denyAll())\n50\t        .formLogin(\n51\t            f ->\n52\t                f.loginPage(\"/\")\n53\t                    .loginProcessingUrl(\"/api/login\")\n54\t                    .successHandler((q, r, who) -> r.setStatus(HttpServletResponse.SC_NO_CONTENT))\n55\t                    .failureHandler((q, r, e) -> say(r, 401, \"The name or the password is wrong.\")))\n56\t        .logout(\n57\t            l ->\n58\t                l.logoutUrl(\"/api/logout\")\n59\t                    .logoutSuccessHandler(\n60\t                        (q, r, who) -> r.setStatus(HttpServletResponse.SC_NO_CONTENT)))\n61\t        .exceptionHandling(\n62\t            e ->\n63\t                e.authenticationEntryPoint((q, r, x) -> say(r, 401, \"Please sign in.\"))\n64\t                    .accessDeniedHandler(\n65\t                        (q, r, x) -> say(r, 403, \"Your page is out of date. Please reload it.\")))\n66\t        .headers(\n67\t            h ->\n68\t                h.contentSecurityPolicy(\n69\t                    c ->\n70\t                        c.policyDirectives(\n71\t                            \"default-src 'none'; script-src 'self'; style-src 'self';\"\n72\t                                + \" img-src 'self' data:; connect-src 'self'; base-uri 'none';\"\n73\t                                + \" form-action 'none'; frame-ancestors 'none'\")))\n74\t        .build();\n75\t  }\n76\t\n77\t  private static void say(HttpServletResponse r, int status, String message) throws IOException {\n78\t    r.setStatus(status);\n79\t    r.setContentType(\"application/json;charset=UTF-8\");\n80\t    r.getWriter().write(\"{\\\"message\\\": \\\"\" + message + \"\\\"}\"); // only the fixed texts above\n81\t  }\n82\t\n83\t  @RestController\n84\t  static class Tokens {\n85\t    record Token(String header, String token) {}\n86\t\n87\t    @GetMapping(\"/api/csrf\")\n88\t    Token csrf(CsrfToken t) {\n89\t      return new Token(t.getHeaderName(), t.getToken());\n90\t    }\n91\t  }\n92\t}\n93\t"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "tool_use",
+    "id": "toolu_01BuGHji5jYLjKDuDT5exQNv",
+    "name": "Read",
+    "input": {
+     "file_path": "/private/work/server/src/main/java/quiz/Errors.java"
+    },
+    "caller": {
+     "type": "direct"
+    }
+   }
+  ]
+ },
+ {
+  "type": "user",
+  "content": [
+   {
+    "tool_use_id": "toolu_01BuGHji5jYLjKDuDT5exQNv",
+    "type": "tool_result",
+    "content": "1\tpackage quiz;\n2\t\n3\timport org.slf4j.Logger;\n4\timport org.slf4j.LoggerFactory;\n5\timport org.springframework.http.ResponseEntity;\n6\timport org.springframework.http.converter.HttpMessageNotReadableException;\n7\timport org.springframework.web.ErrorResponse;\n8\timport org.springframework.web.bind.annotation.ExceptionHandler;\n9\timport org.springframework.web.bind.annotation.RestControllerAdvice;\n10\timport org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;\n11\t\n12\t/** Every error as `{\"message\": …}` (F1), also for addresses that no controller handles. */\n13\t@RestControllerAdvice\n14\tclass Errors {\n15\t  private static final Logger log = LoggerFactory.getLogger(Errors.class);\n16\t\n17\t  @ExceptionHandler\n18\t  ResponseEntity<Views.Problem> refused(Refused e) {\n19\t    return ResponseEntity.status(e.status).body(new Views.Problem(e.getMessage()));\n20\t  }\n21\t\n22\t  @ExceptionHandler({\n23\t    HttpMessageNotReadableException.class,\n24\t    MethodArgumentTypeMismatchException.class\n25\t  })\n26\t  ResponseEntity<Views.Problem> unreadable(Exception e) {\n27\t    return ResponseEntity.badRequest().body(new Views.Problem(\"This request can't be read.\"));\n28\t  }\n29\t\n30\t  @ExceptionHandler\n31\t  ResponseEntity<Views.Problem> unexpected(Exception e) {\n32\t    if (e instanceof ErrorResponse r) { // a wrong method or media type, for example\n33\t      return ResponseEntity.status(r.getStatusCode())\n34\t          .body(new Views.Problem(\"This request isn't possible.\"));\n35\t    }\n36\t    log.error(\"unexpected\", e);\n37\t    return ResponseEntity.internalServerError()\n38\t        .body(new Views.Problem(\"Something went wrong on our side. Please try again.\"));\n39\t  }\n40\t}\n41\t"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "thinking",
+    "thinking": "",
+    "signature": "CAQSiT0KEAgkGAI4AUIIdGhpbmtpbmcSDORWTHFR6smq9RzohxoMU/wxKPRa+VyetfnVIjCzr7pHs6yY06NwzH+pddW9xCupT/bfKfoRLyz6dDJsEfLOOMBl/asWGwYmfFktaEIqpjwZWia21jLrbw5hFcT+yNUFV1W472Jfv4S0v+3lXLmUC201mIA2hkxSERdHVw5KLYBWM3fpKO+DzkXVUEWIZYlnxYCqYeBcaruaADxhGeuDzzPWp/oOJtKLvcLwZKPTh0Iv+6pPZgRo4nkvbL/oApgoJxOg4dotKdBHC6PWXW+tw3LaQ8IrAYVSqkxvkleBAyZXJtKDfDE7LnpHqolI+UDBzG8pRlEqlzCzU1F0lLHIT2ebpQDQYKDNs3e7vmghlB9dfxGudaKWwHR3D9pEM3Kf6Tju6pFPpqOoUZiqt3dNP4PftHsIHuzFhl46GSSZGeyFtOLu/2hQhtUQwpeZr8mIWrUan+SJ0fbF78erMGOAFrtjAa5OaJa1KT80efbchfERTO4FZwXKpfFK2xXhxRfT+fsZHQ0d7mTetfPRfnaunmAmgGaGG7sKFjwpeX3UyUXCTf/h9xIxqoG+013fdd0/455p3ZU9V7G/v9qvu3saPoG3gHvsuL79tYtEqPC3Y+Dr+8AYkqUK509XlI9asKmdO60DH+ohhqMyGxQV9UofRlmHBSv7AOsgU+kZXO9uJorNEiGb6X1RGLpCJwse0vCONUe9nnuRrRphCtBSQhVKO660o/ehRWPjv0FRY28gAAMGWW33QY+nK5ju+wNUN1dK8XJZfUDuNFNfnmrtAQCUzV7r8eelOX3zjWXFq/0McqsurV7/pAh/J5fNLjkCm2W82aYVxKPYkR/MP10DMsCa9gyZe/4+5znZH4UxKzT01rTi5zmcGblZlUdMtit5o3vhan989YghvHNnO+2eI/NTunA3t+Xs1zy6Hl2mIRGrfwS9KZ2gqr5FnhmVyOejLp134lwerSFkGCdxYRc1s8aJugzuNc+EQiz07N9jkC7ae0pxh++qG29J4VkE3TuMnkGo+d8Ary4nc5Uv2sk1uqMWUAdeWBKITnnyp1ycTzohhViLgTbDaliKccqGpUtdVSauKrtvqqY3RWB4+ATYvNroY7Qyl/jd90T6ZN8im3x0PgvgSWhpmeSHsrKFeuxyP1duhs53BuNYjUw838sZ6kCmhV6XnPAHgeyyE9Nvwj9NY7HH0c6wnyGq4m22CAWZ3yK5VHV69dLCJCIpj+LhNIefC1wzuSaGyp4V+/g38LioyQiFd6Ky9cMI0hiVsILg5+zOqLn0Hce4DOK4ebQlvw29RixGnroTwNaFQvR6vBf/Grs2JytPwrY+cvJNNyr5Vjat+Hpa+S/VtpuL1yvTvD0LDrLMvWUUjVFua66mN2avHi0S417nwBsF+5Os1RkUU3L85lJSGKwuBWP9kZfCArXS319bsSrf6g7rfL50/XLnSQzR3qbK8WKf4H3XgNrqWbuxEo4iYCkXUiO+6J2ccMCRETRgPWKMlrZsMyn05hjOYySEv6KLfzdihnd9miwh3ZrZJG9vubUY/r0g4dobkke01nM1vggA6GqC9Ap0HnekOLl6k/5tqSF40dZHQ+5W1c2ui0iGbVjB4GGqbdOg0QbcI+Lal6MZ5V/3LvmwEvNxiD7vj31uuy0kNfmK/QPY6nVwpSo8v98q2thUKahgTK32Iyp1N98Ts3VYt7zt6wk5Q/FGXV0O5HYA6c7mUWujRY3PCsIigZ31lueMtSYARJC7E/UO8YJESah74RkXbQkxjl6N2m9v11qo5VkAWvWpVKDTOVX6VgXi399z7+CTUIyDpmdPUT+qDUMxvRB+zw9Y1qpU5lImpXNiIzf2rFdexE2l2ghYlG82TxPO1ZZqQ7KhhFeCOjRoJCb38rnIdYMPkiCBNd6fdBxXC7g6iV+KtFu/JZMZOWJorwjxoJAA3XDjWcqmmcEPtu4pgm2APFT7YtUoE2AKfBtJ+wujCT+/QevyNAU3BXr6/Ojz4jTV+nGkae9svG/bXs45NAfDR2vGMtwZRzqza35jexasDinCBOgjjIeQrgYWog4wn2qXAla4EP0peVr9+iZByqZ8a4n/iO1Ajyl0okl0KHcQL5rExAVkJvIwkcS3/71rrfvcis96fWC+UnV6iWje8octiX6xf07IxVe5sfesIFx4/X+zBiWYl8R3pxQBef+0K6w/IA5yoc/m1WFyDqLUf3pjUY/D5KeTViRNJlzaMiHY+gPSKBQrtHI5aJy0QdywjHjRUh4zIxM5d+sJANyxNFrlqmU3PXD1EOnMuyW79wrdHlPLMdDJCC91xNPbNqELS519o07TsJhrv4AeXoiBEMcrnshyNgoaKt0U1fm+mftATrsC7TLydaEfi8xlMyZOj8KBR2p52htJUNnb0UZVHmDwfZpCwaLbiEDDqFNNGlhi3pzHj8fzBdYuQKYu3oX3b6gMHLYYUj/jjVp623ycCEGkxMUdvd/ocyvsCvdzWnPVGOl3YYJjZK8ajjz7Fw0pUE7FpBglf8SR5FMfsZNQ3Itl00mfetrsz2ILOxuZ25MpmzPDe5aT9k5GbXcTsHwNZpmAtbzg7ME3EZWC72ADCJO2mklVl1d143OcS2Z2qGmjJr4PIZnEate/gKbLGM1Q/8tTLycpQDSKCNyxUEhYPVjgrefU1bbh/XOCA1ssTmSVUy7+fnfhMs/CYhzeTIFU51JiD8tcV0eE/ZY+cHaVCy3XvCec2vTvPYn914rDT91u2oXJtNhuCJ+CZN/ltnui1A7iqQ5u0S25+DVP1Ejy1W1QHSuHNHvVcIDi3674+xOQAxQoBZ5s5sZ2gRDtznqxQq0mSLyNI7fEq1I45WW7SzVc6NdbshZF5yQb89TQ3Px9uOD1t2vmXxNA80OYr1e9Cb9uuFiz+O9zlqrcmctJ2e+PwwwXAM7LZDnRCxX59I+ki9YouVPdgp0Yu5eMZMTxKPxpBjpr9QJeHo/A0NeQUMoM8TKhuzuAphNX8huvK/U43GvfQTmK81qAQYeheoZNIjLHFx9eu+I/Y7R9UQTt3Al0MvMO9Ssajt02cKU7j3YqL1+9ZR/stEDgcQRjydFUM+SDQVQbltMlwCM2LXe+lt2AtglOO4PaOr3busMw0P1X0UYz+IUFsNeeaVEzPygepVOIcNGnaEWelsTLsIAJJdzIcAUujXN0OOZxAas7aUZ9/k81dlC0fCqc5kuc3PLeANHUVgyqNgJ6q/2r0n8QCG4KfnkFEsmFlviV5bLB89TbAw188A9WUi6f4h7x7Ss3e1NVUSqazed20FwvHiBL6hQlsQYx35tH+QsVz9Peb0T0092BoXFexWxWhWI/5MRKHxQlzaM3FmRRfXi+49nx/FeGiseI90hfq8CcGEJrQoMLA3n8C6ihEXPuVv/bmyKb8IfEVExf53nhGxb2HQ/y3UAElAUj4NWogetcdcku5v5CaiBjOX50KsjC0cV27UbvRYV/xsVYHrSM+lfKSKbOL3sVYdejkuMUEMGBuabjlfAA/KsKbL9yYlPmxhpo1z6xCM0dlezBRTpn44FDMfPLcBYc+hoD8EMWU529QbD0woLhC0rDc/wAPz04i2Y2vvd18fLbHva37YZTHFTYe4kPOCA1ANJAmpPF0Bk3d0d7BOynUY4gh2S2+khx2I9pamrFYLsyAW1GkHB8zRiUe2S7PI07oH30ucj1VUO4FEGVpos37RZ+JHuOwolc0ZH12oYbJg0saeQkWdFGcKjNtEm2Q+DJ/GSJpMcI6lPivKUw96mynUzn1rtw4sCYKU1eEEQLS3re9SMvv3JhJuYf4pji3x1HfXHbzetkCGAZMVzaIR1F7bS5b5CLlrKQJNvNopJk2ngIJo39yM77c/4cl/SYGpXqpfugzXb9DrbJ46RftpOyGih+hkfhNyXKqpJdPoWqO7Pp715CGq3FRgIEbz/kWZ/OMCi/zzyLq1rCeLOfow3CHFbtKsxVxOpqmFYdr4/G0SXixeFAKGYU9VMHZVQ0XLvX1sj57bjcuH4fTzKmR46qMHi8eXaerl2PHMWzSVgNYdBNkCAWFZHG4P+KP06gN0TZYQFkP6aZGqXrzIEWuuS4c6BJ3niSKAaWqZGzPbaFGk1zC/DVDASFUDD8O47otzjXcdr++5mnW2T7Xbf7iqFHlPonoIarKsS6kCfCTzGIiGof1itpyDSkr1ar7Mk16sGfvrf3cDZsTTSHo9A6nocZglBAauyAnaJE0jkvGgZz2KGRKEp7w1jZ5FK5zg8iuk45HH7bjvk+GEJBzzUifxSwlax58XTirq1cErSMFUO13zAstnTNqjJK2IUPs7zaS+1Q2l+zdskkXcKAprYcfisyWOl4Zea9g7PFy70DFBGPAxZt3BoPnEbdGaQO4tOzHWDWYzCjLEbpeeb0RnSGBQC7cZQZMz1XziOBFqT8nWGzubygbKbOJTT2TJQqJqKHAPwsa/vT+M+uMnfOtElORUQ9aC2oPry6d8wDJciU+HqcWeQUOWZZUM4aqIU87JGgF5RCHzc0jbl8bPsYhimZuoUMR8QrSS9fM3JC9ZbDRzJdHNi7TCRXWOTHgd5dzItjSvGyJG+QQvWWJEcr8Rcb68C5cJXVCy8XeQzI5ix1Su/voKMF8vLYWHKLWdRU/JM9T2yoSNrQPewD0wZm+3oT4OygTN5N/GXpaHJBMvHXeoDKlBEYVKyZfET722d1Bm5ZHUfrtTiiY5T6CDJi1k1/qeE6kXz/CdgQMkzbpgVYq/LecxGkwBbqbsorHOKa+CWwJ8qkrkyZAxJyq0Wvc5j/ldXos2g59+DZ326ewObfI46RO0h8rO+iXsc66+uyeRmr0TNbGU2u4n1eAauU1ZBaR4bcZZ88RYsK6HQXdgD3FrDZxfIcuNNyDRMfQKB4zE62Y/QdCTkGXK7KgHcHDySyaiWglpvg15bOuL0QHcFvLvdBkWwxBMjhyWIQ3+7qKqe+ScsRoCH7IheOgpeAu+NvbG9iOwyxTam369XenH6cPJLUk1kwbAK6I/VSu16lVDmJ9y0S1BmJU10w00BlwtNMYoWRIYg+VYVoaJarQi5qoaMJ9tNKCVZgjVgnfvZe8EcQyqO/XR82OSI1hjvN0/z7fqnjMRswFrx82SKiTXXnBcX0f8eOmg6A3xK83irddSj5UbAFfLscD7KZE3N6vtq+d04gzU5MVSvUy/ip9iDiNDlIL3B26N5YST/JAzNJOp28q4mdhiKu7avod9s4LPK6kl7cGIfBE3aRAqwZiycUSqDJSc5CV4QjIskCZZJhG/NLvgY8pC56qr9A8a7RrxVhMaEXe+dQUbz3LZnnrlhkgsSYMDix9k2jIEn9+ZGpqRlnUEbJ5LMQBcfX5Gwp3bY06Zmgf6f8nHumatkaHdzh1xgIEUp3uAwZ4PiQE44GXZsPd+08UlFujeE73uvOgRcbGX4v34NyR2Ir5K6uItQr+J0aEeYjoYfjX599PGe9EBmwBxMplLn1FFGaHo7LSyUs+bu2WFflvWQpUIAgyOvf7YxfiHUOxO5uFjiwLj25+DRjTf4RukcyDYazZplYTe9sW4Ed8JmaDXWWE0X3AGlPN49Z3hUgJt5YdRyfXgk0yzrwH7bjoUfU2Y5jI2TyY+a4xZZRhj0URlG55SD+QjsrrlypUb037xuiRkPVZ4VEqOVy2adx4ns7WB3YaiDMFa7owyMywNSQpYU7QIE5Vw6AU6hPxorBaqbsevbnPVh/DRdlj7d05Q6mnSYMG+iwbiMbRC53DDa+PJFV/Af+mTHxYxPQwOQ3euaSDsaXcMW2ynRfgwtPvpNfOtTEKADPSXuzWl9lW8zxUVRuvXhc9AnukSGb8ZkqjHv7s6THi7k2nXcoS904wf3NrlH0gVWBcSJ84O2OBwuGoCMRxnHsE2qxo2rcSitjGceU+azEfWPXcBEEzgnEIsu7u+SG5az4f2Vj9X5EinXDCnS5mlfFsdNmXDEkqjSeZzYIj1MNOLuM1Qn64oa3Ib39IXIdbf8eYqVov+UbCRbiUjZJ0Q5BfDOpJnFtadjnagdDSvhAiFO7OIFIECE1DvZ4XTvHPU0EgLNT9UAjd8Fd55sw21H4nly/iBa8dJWSQy5JVbMEt6xEHIE4fC+KH9z9ZQxO2LhbkXkEs0TzKBuFlrWRSQjRxptFZIAQWAw8NfY+SrnHDVcXJ3T/GAb0suslELRLGnHAHZ3syEjDrBsTD8y/J70y5XjdsxQ5ci+ZWzepbsi4ln43hw8Mpq2HV8oQ/BBamhdEzmqzDlZFBSCuDg8dIsRJxqwM6ghH08BxZZFjDGMapnD6pr3+jpZsP4ltWrsDmhIIIYF4g+nb9vJpUebsA6uTss+jvWJWN50oPd7fF0UhY2Xo0hPG7jmFI7qTcGXdGrkjKemEOMNJixKl22z80knhcmp7Oqy7kMvbmqR/uMSYx+u4y8h/f2ZCXP+l2ywP/EPfPlXd1SnBkZfeu1dA9xbRjTu3yXVlxQjHsg9HRxFJPn+HxavSuYY+CuoEVj8a9rSG0mATI2GzCf8JAj47pyO1FLIxn3SaChLNoTBxQ7tXkcUicwwu9bdsGqJIOUBtgardfsazEvIXtbKtnmpoyk1o/3RRw+ep2A8tvSao96iM8xfV8pR2eel+IlGV6/tQJ8CrHu2HzbjK8387GDBw8zEzXp5pGMjdnKzGiQLuBb6b6aevrjFQqOV3nNzz8BSKyjHjZkAvciC8xGRNeXDcqvwCMESCmIJNbPnDjlRRKLRHk3ArebJzsX7+GXdtYBZQzEV7JyU2HscYREs2q4Kr4qdK3oFUQZK/lC7yagrAJuP4r7Rl/c9ZfN2WWpt8rtdHn3v3Ocy8fATkKKdTqeD+h6QZZf37gzmnP9QXedvkPEhEO1ZoqqUpoUVjHIZz5MtRVYKgJ86isJk3CNQZIwLKNOadAfMzsuqloiXl+f/Mw8CqEnpb7xYo/3ZEtQ5oO1IADYA3LrVuaHiq20E/We3HB38yyMNtMTftcxSUeD6LiGY7CvjIy5T3mh0zeIaVivJCtIqnQcYtSVYBr8VuzA+ubVhMQ8hM4YVD8gL0CwQmovd7y8cCixAdmb+BIwd72HJ81Z/SF8ugBGSu9qEm9ptHhpEZwB/g/C64TKgJlSCSRmJ5WvgdjLcpr9uJWiKSTFKMa6CPXjTyjoJ/vpBoIW/jWslI+lLN/ZAi9ZD8Rm1KTAPN20YZ9krzGVOZ+HHc45EELupQWA+koJ24jvew43wSD3F9TBoshoO89EbBAnwU0BiqixUuIuo7eVB9SLtdqK65moup3nlkoTWl6m7wEcxoEZ7CA1fOvDp2IsfrbXr5obGHtb52yMcaZAMzqsGCbYf9kPe9UOuVxtO6UPdMugssq4W/u6tHjROnnZ3qvwgjD/oRISAAyS8lhQXTbRkAkeNQJrlHPcVSdFzWjG8LHSJI3A2Pik/f67lS+XEleiQUg4OEM56V4RKo8cxkDMbXPExy4hJ6Nk+PS5yK0kSP3cV4T5mWcVTWOHwWzEKN82t+Lh4+qEN1gyxSIQPaPVRJNmHCzIc52i+6IR1pwdaoCnGYPN0T21sTIrYZHv0A5jZqM56Mvw20RIO+w/kEGPKjeymkNM/ilZ0pH1x4g9VqieK+rwMd+IYHR+jP/uAMzBbaoCro74GJqw1gs3dOeZuKnaPiJ9mq9Zpuj0vGO6n4/g6s5keJHeWZcxADlBDELO2hde3tDwBRLbf275IQvIa7W1+ySL9FqrCPFnvtwxq89WCakgT3W2TLEnJ5cd7EdOccCEYKFg3TNzXvGiprPQ79ZDxQhq+Hk4FbhMytgX9428GiaCD3S90KNLotIkRqjRlT7O7rI6XYWuUNkgBsde8rTp9vqdbgHeAy4mlv3xO8+xAqesQPQ7Ua1d5/TklIUfqByJtfzbeX3Zkgg9w5x0CRZD9gAH67nDbooXiYOVPo4SoP/W6EhK77xHiZmpPp5JstgUQEz+gS4xx7r3d2AfseNzEI16jBNVSqNEpXBNXzzXbZw2QCsDFcUTEZpABAafD3L/kAgbsgoVpbmsad8nqaadEALIFhDikoCPI+TwqSxX2ODl4ucp5evCkHNoG1St61uWQ3ElGZ3waDW4oqeSW17pPzURAWGd+6LstTNw8ViJPcewSmNPVG+5lAIBpYiv8TrsyUJojmvEZrCUc8JSc9acHp8Hdb1+sg7VaH7uv69TaOoZVBz+rU39Mi7kI94n+E/tz9wex/NZkd6aoVqvTFnp/pshhlOb8Z9mQzLIQcolyHta4+zORFAHvHeSWgK0QrkHfvuie3/5fvUyb6CeTDrJ9VyinAwfEhobckwEbax2H7k8wNcy9zhsvmzDrR7THSksUDZDReytFLfrqkbximTVh68ge1JFWmE/4b78W+fIL5P/+rp8d6wncN0+lWTPI/ra9a+Mv6w9QmdOKi+OiZY4XVL3wm6VAdKUe/LbskZXKljkuTP+TOVOUOJg/xoK6Yldsk67X+eKLEhTuYV+v8JF82QbxqsbDn5dRO8lzpDoZE62pob14oihScT1q2ydx2GyWC+0SrfrDusYXl+OoR300JKTyFVOeTqgEf+E1kwJoVyJy+oG7HeCFYG2vnLND89XUVwcLJyzF5IrWgFuBVP6qoYKx15NN1kONxoIgq0rNYeGyU86TDp6JSi5wzpBWSmqPhNcxSG0aenMsouQgrlhWTDkcJYvqDPwWfq3qSM65JjyRoLJHEnn45CB76/4C5rm6otyTHrtj/lZy6/ScEli5zDOm3BdYgGV/ik4Lk2E5G76DBGHUdxX3kv02CM3B+pXr61LGM0WrWTmswq/26+JycLGnQFJWNJSnj74jhEWHUhUe9QQqnZvrUTjSKEY7VgbDYwBZ9JrbMwsSSIEcFvsark5eXAnTieDVBibRXks3X/TImIkqKLVAmq2VAVBmtoit/C9bxOzWyf0JsX7AcUQ+7FlbR1+NZJH+tDWTkVNppJhetLFoa3U2VvM8u2ulfYQw996gQ6/OF6CgeMVaBqdQsE6Sz76qFDoFrkr7RD9a68t00bKwrYjhG3iTObhT5zCVEJswzVUTZ0/vseQasORfFpaZSZo2I+1TsQPlszDOnfoxXOQxWdhyd0Rd30Gu2/dogCW94MOJZiOJjxwiaVJk5KCyyhbN2snUeyPdtGwPDvF5bW6qPohsuNQPJHxgt76AwQqTcT4qUXeR1oGblAq8fKkz3mBX/h2HJ6l7ip85HXW/Bfoj+IcR4U5aSktqlxuC8fTwBZa2sC0ZLsUNPSJhCrHtiLuwd5GbhiyqIYofCIKlyUEeIdWQOOMrs8Tn52WrLqU7jLD0KM0pPbwCHG4boN4ZWt/4U1VTXr3bMANjfYW2kO/tbnnFiM8m4kmsFLGPxPNxUBfyT0MKsV7H/ExoR45mZiIFsikiRiIg/9SnJs64bubx73372Lqb/7ubvdEVfB+sBpNQGIufeHVMxIZh9D3R2zx6PK53uykbJNFGCwwGehxU4QNZy+YAAf0+srs5JnfVhlRXc9Kyujl2Xj0Lp2cgy7Ot2AZbkM8ypTkcfBL7ETNYA/cxF8pC0D6RkiKUmqGxMWQqk2qpzQZ+sm0VVHqi6LVtMewIICYKMLtzwzZnSkxHcv5iu/8i8bluZtMgPZzr8EUHGrNjqIPyzN9Uxt0l8jw0yhFH2hxSsMqrDCpbRpnYk8KHUMtvwRJRrJIIG+xRRuAAJ2Hgj5JDxur9UXZXcgYCAyT+fJNvbNIaeKBBlNJ8AptvSGil8t+tqG02WJt+bpCme/U+AX1evlooTOBjzD3O5tMzk1molcj5HBZ5MKhxmu56GMnIjl07VOlZzTS5X0b/dLitgaVahlu55Y3Ec00tADQpMcKNNZHQL5pyVfNL20/PI5oRZcd0xBow+HwzR0IzNa2jbUeZBIvzQ5eyJxBamYE5DR0ZkwSW76yGsYS+DP2AEmJXYkdj46aS+i586s38u9CHIyqknH+sERKfU9BtLQxrqTLHo3wL4sbh6j8lmk8mrwxTFn5gHtsZr5CSvwQ6QHaKWqsw+28RlQi8N3U2xRMVFEBiH+ogQGklBFnC73KqUZGDFAtKHD+cxypmwfQ9SNg77kpnPjx9k/V+OS5+gj6zuK9h3pRjqvUQ82NJ1Vjx6RrfdgtKd1Ug48KSdUCtF8OdHHADgHmR+hp/DTvSevWm1lCBTMI28Rtb7ue6Vz4TPrdj8PobR0QP06pHn608VlLfpnxQetvuQXL1Jyns2xk+/XwZn03dEysvlxV1rFcAL65bkKLeIb/h09XlyDUxN3kSF+kIBvUKDyCvXDMSpej4S+f9L5jNO4a2jq44V6l/TtMaUfr3XUy50DzppXV2eeOZ+YikB8svKVIgvW2j/O5g6z1tuZGqyACNyMdKA4Wqcs2LS5cTSfwCsQ3tZAhgB"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "text",
+    "text": "Before editing, two things I noticed. The existing test `a2` asserts that a question has exactly the keys `id`, `text`, `choices`, so adding `chosen` to the question view will need that test updated. And `submit` only writes non-null answers, so a draft saved earlier would survive a submit that leaves the question out. I'll make submit write every question, so the stored answers always match what was scored."
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "tool_use",
+    "id": "toolu_01FjJnyL9qa59K5BBHXLi38w",
+    "name": "Edit",
+    "input": {
+     "replace_all": false,
+     "file_path": "/private/work/server/src/main/java/quiz/Views.java",
+     "old_string": "  record Question(long id, String text, List<Choice> choices) {}",
+     "new_string": "  /** `chosen` is the learner's own answer (place), null when skipped or not answered yet. */\n  record Question(long id, String text, List<Choice> choices, Integer chosen) {}"
+    },
+    "caller": {
+     "type": "direct"
+    }
+   }
+  ]
+ },
+ {
+  "type": "user",
+  "content": [
+   {
+    "tool_use_id": "toolu_01FjJnyL9qa59K5BBHXLi38w",
+    "type": "tool_result",
+    "content": "The file /private/work/server/src/main/java/quiz/Views.java has been updated successfully. (file state is current in your context — no need to Read it back)"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "tool_use",
+    "id": "toolu_01GUUQE3mkXWCkeFHCDo3f5b",
+    "name": "Edit",
+    "input": {
+     "replace_all": false,
+     "file_path": "/private/work/server/src/main/java/quiz/Api.java",
+     "old_string": "  @PostMapping(\"/attempts/{id}/submit\")\n  Views.Result submit(Principal who, @PathVariable long id, @RequestBody Submission body) {\n    if (body.answers == null) {\n      throw Refused.bad(\"The answers are missing.\");\n    }\n    return attempts.submit(who.getName(), id, body.answers);\n  }",
+     "new_string": "  @PostMapping(\"/attempts/{id}/submit\")\n  Views.Result submit(Principal who, @PathVariable long id, @RequestBody Submission body) {\n    if (body.answers == null) {\n      throw Refused.bad(\"The answers are missing.\");\n    }\n    return attempts.submit(who.getName(), id, body.answers);\n  }\n\n  @PutMapping(\"/attempts/{id}/draft\")\n  @ResponseStatus(HttpStatus.NO_CONTENT)\n  void draft(Principal who, @PathVariable long id, @RequestBody Submission body) {\n    if (body.answers == null) {\n      throw Refused.bad(\"The answers are missing.\");\n    }\n    attempts.saveDraft(who.getName(), id, body.answers);\n  }"
+    },
+    "caller": {
+     "type": "direct"
+    }
+   }
+  ]
+ },
+ {
+  "type": "user",
+  "content": [
+   {
+    "tool_use_id": "toolu_01GUUQE3mkXWCkeFHCDo3f5b",
+    "type": "tool_result",
+    "content": "The file /private/work/server/src/main/java/quiz/Api.java has been updated successfully. (file state is current in your context — no need to Read it back)"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "tool_use",
+    "id": "toolu_01ArvQQKAML95sMDnmGQ66E1",
+    "name": "Edit",
+    "input": {
+     "replace_all": false,
+     "file_path": "/private/work/server/src/main/java/quiz/Api.java",
+     "old_string": "import org.springframework.web.bind.annotation.PathVariable;\nimport org.springframework.web.bind.annotation.PostMapping;",
+     "new_string": "import org.springframework.web.bind.annotation.PathVariable;\nimport org.springframework.web.bind.annotation.PostMapping;\nimport org.springframework.web.bind.annotation.PutMapping;"
+    },
+    "caller": {
+     "type": "direct"
+    }
+   }
+  ]
+ },
+ {
+  "type": "user",
+  "content": [
+   {
+    "tool_use_id": "toolu_01ArvQQKAML95sMDnmGQ66E1",
+    "type": "tool_result",
+    "content": "The file /private/work/server/src/main/java/quiz/Api.java has been updated successfully. (file state is current in your context — no need to Read it back)"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "text",
+    "text": "Now the service: a shared answer check, the draft save, and `chosen` in the view."
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "tool_use",
+    "id": "toolu_0187Vz1Rmsmxe8UqqXN5xqGy",
+    "name": "Edit",
+    "input": {
+     "replace_all": false,
+     "file_path": "/private/work/server/src/main/java/quiz/Attempts.java",
+     "old_string": "        asked(id).stream()\n            .map(q -> new Views.Question(q.id, q.text, choices.get(q.id)))\n            .toList());\n  }\n\n  /** The first submission counts. The row lock makes a second one wait and then see it (B3). */\n  @Transactional\n  public Views.Result submit(String learner, long id, List<Answer> answers) {\n    Row a = find(learner, id, true);\n    List<Asked> asked = asked(id);\n    if (a.score != null) {\n      return new Views.Result(id, a.score, asked.size());\n    }\n    Map<Long, List<Views.Choice>> choices = choices(id);\n    Map<Long, Integer> chosen = new HashMap<>();\n    for (Answer answer : answers) {\n      if (answer == null || !choices.containsKey(answer.questionId)) {\n        throw Refused.bad(\"One of the answers belongs to a question that isn't in this quiz.\");\n      }\n      if (chosen.containsKey(answer.questionId)) {\n        throw Refused.bad(\"There are two answers to the same question.\");\n      }\n      if (answer.choice != null\n          && choices.get(answer.questionId).stream().noneMatch(c -> c.place() == answer.choice)) {\n        throw Refused.bad(\"One of the answers isn't a choice of its question.\");\n      }\n      chosen.put(answer.questionId, answer.choice);\n    }\n    int score = 0;\n    for (Asked q : asked) {\n      Integer choice = chosen.get(q.id);\n      if (choice != null) {\n        db.sql(\"UPDATE attempt_question SET chosen = ? WHERE attempt_id = ? AND question_id = ?\")\n            .params(choice, id, q.id)\n            .update();\n        if (choice == q.right) {\n          score++;\n        }\n      }\n    }\n    db.sql(\"UPDATE attempt SET score = ?, submitted_at = ? WHERE id = ?\")\n        .params(score, OffsetDateTime.now(), id)\n        .update();\n    return new Views.Result(id, score, asked.size());\n  }",
+     "new_string": "        asked(id).stream()\n            .map(q -> new Views.Question(q.id, q.text, choices.get(q.id), q.chosen))\n            .toList());\n  }\n\n  /** The first submission counts. The row lock makes a second one wait and then see it (B3). */\n  @Transactional\n  public Views.Result submit(String learner, long id, List<Answer> answers) {\n    Row a = find(learner, id, true);\n    List<Asked> asked = asked(id);\n    if (a.score != null) {\n      return new Views.Result(id, a.score, asked.size());\n    }\n    Map<Long, Integer> chosen = checked(id, answers);\n    int score = 0;\n    for (Asked q : asked) {\n      Integer choice = chosen.get(q.id);\n      save(id, q.id, choice);\n      if (choice != null && choice == q.right) {\n        score++;\n      }\n    }\n    db.sql(\"UPDATE attempt SET score = ?, submitted_at = ? WHERE id = ?\")\n        .params(score, OffsetDateTime.now(), id)\n        .update();\n    return new Views.Result(id, score, asked.size());\n  }\n\n  /** Saves the answers as they are now, without scoring. The whole set replaces the old one. */\n  @Transactional\n  public void saveDraft(String learner, long id, List<Answer> answers) {\n    Row a = find(learner, id, true);\n    if (a.score != null) {\n      throw Refused.conflict(\"This quiz is already submitted, so its answers can't change.\");\n    }\n    Map<Long, Integer> chosen = checked(id, answers);\n    for (Asked q : asked(id)) {\n      save(id, q.id, chosen.get(q.id));\n    }\n  }\n\n  /** Refuses answers that don't fit the quiz. Returns the chosen place of each question sent. */\n  private Map<Long, Integer> checked(long id, List<Answer> answers) {\n    Map<Long, List<Views.Choice>> choices = choices(id);\n    Map<Long, Integer> chosen = new HashMap<>();\n    for (Answer answer : answers) {\n      if (answer == null || !choices.containsKey(answer.questionId)) {\n        throw Refused.bad(\"One of the answers belongs to a question that isn't in this quiz.\");\n      }\n      if (chosen.containsKey(answer.questionId)) {\n        throw Refused.bad(\"There are two answers to the same question.\");\n      }\n      if (answer.choice != null\n          && choices.get(answer.questionId).stream().noneMatch(c -> c.place() == answer.choice)) {\n        throw Refused.bad(\"One of the answers isn't a choice of its question.\");\n      }\n      chosen.put(answer.questionId, answer.choice);\n    }\n    return chosen;\n  }\n\n  private void save(long attempt, long question, Integer choice) {\n    db.sql(\"UPDATE attempt_question SET chosen = ? WHERE attempt_id = ? AND question_id = ?\")\n        .params(choice, attempt, question)\n        .update();\n  }"
+    },
+    "caller": {
+     "type": "direct"
+    }
+   }
+  ]
+ },
+ {
+  "type": "user",
+  "content": [
+   {
+    "tool_use_id": "toolu_0187Vz1Rmsmxe8UqqXN5xqGy",
+    "type": "tool_result",
+    "content": "The file /private/work/server/src/main/java/quiz/Attempts.java has been updated successfully. (file state is current in your context — no need to Read it back)"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "thinking",
+    "thinking": "",
+    "signature": "CAQSoAYKEAgkGAI4AUIIdGhpbmtpbmcSDF5jf+EFk6U884lrvRoMhsVP35PNW9ltZsyVIjCJIte9+fwRI4l9NDV77JaWrPWKgo8xF2XyMd9cs2DdScy1E5RIG0ZYK/Ye3eBaeHYqvQXZXdlzSAIoLTlet1n9y+XidYsrk07A4qFcrk2UGRi/jDb5XahhSS5PTZljXOnW0ubCh7IgT8B3odh89u/uMmXFTv/P9wpaP8sNgEbgf2m79IFg9EBmHzn28LcG1AvPBstu9JBL8zhTyDIcZO/66M3plYvM9xx2RkdeKhljqA3xbc+fc0bLgMoS+VpLg7wdYhVe8GYn1NL6lWuGDcc+JlkYzxd96whon/LKt6vmAwWaBXSNZCbk7rog2OE/bWic2jk6WVhgjl4d1HG+SI6Nb0HEZIat0R70sVLvzyspTmoXN0PEMbDR2NDIiIHdTLQ7qxBBeqic2q6ZH0266lOeTHRj6fW84w18jog3M/ZpG2Cmg6emefIWdgQnVpYGzc41s//anXCRB/vTdzabvcyo83QFrL/JRZpppV8Ep4CmyRTY2Ia1b9d3BY9StvVzSSLVeMGMQhGM/iEF04T8L0JdvLjwF9mb22sd+Autgg3pYsnGzcCOzGEKgO26Ve8MY6hSU3j6lEnknyJa0+73ZRlYGHhct33Z7JhTIkt3Ft7zqoLXuCs0sZykpZboPOZ8K35mEIupFMimvZ4pewBMqPo/dx6Zpda3lNbIeQZpOvFOxraU7cRErDrZQEQL/fElfLQ9NOAZ0w++T5zqzzwuZKBG99peCzk+yBYqGhsIjI2w+l2VGiJkmEMTitjWQLc9NRX4omPhhjuLBCO3z/RmyYGu6gmjMDRGDRpt7f6o6o0wJf7WRmrq8Fg0IilQQ4XqjxcKaj7GoVa2W4edCzmRmseRKDMruy8PuiBe0UtNz2BJrneatHO+VBVZkPt3ke+UHNZWcVTEzqK+9KBvvBAllxt5RG+FSF7S58e82yDwDu+yvodmwYBJYAsMwPmgtvMpnABACN9BzzxFRq14wR/N8H4z+CTfF/oDer+tN+FGdRXBYRgB"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "text",
+    "text": "Next, the tests: update `a2` for the new key, and add draft tests."
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "tool_use",
+    "id": "toolu_013FoppDj2EuGMxjkLXhosHV",
+    "name": "Edit",
+    "input": {
+     "replace_all": false,
+     "file_path": "/private/work/server/src/test/java/quiz/ApiTest.java",
+     "old_string": "    assertThat(new HashSet<>(q.propertyNames())).isEqualTo(new HashSet<>(List.of(\"id\", \"text\", \"choices\")));",
+     "new_string": "    assertThat(new HashSet<>(q.propertyNames()))\n        .isEqualTo(new HashSet<>(List.of(\"id\", \"text\", \"choices\", \"chosen\")));\n    assertThat(q.get(\"chosen\").isNull()).isTrue();"
+    },
+    "caller": {
+     "type": "direct"
+    }
+   }
+  ]
+ },
+ {
+  "type": "user",
+  "content": [
+   {
+    "tool_use_id": "toolu_013FoppDj2EuGMxjkLXhosHV",
+    "type": "tool_result",
+    "content": "The file /private/work/server/src/test/java/quiz/ApiTest.java has been updated successfully. (file state is current in your context — no need to Read it back)"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "tool_use",
+    "id": "toolu_0116XTzxAprcj2KZZRDroZx5",
+    "name": "Edit",
+    "input": {
+     "replace_all": false,
+     "file_path": "/private/work/server/src/test/java/quiz/ApiTest.java",
+     "old_string": "  private JsonNode body(MockHttpServletResponse r) throws Exception {",
+     "new_string": "  private MockHttpServletResponse putRequest(String who, String path, String body) throws Exception {\n    return web.perform(\n            put(\"/api\" + path)\n                .with(user(who))\n                .with(csrf())\n                .contentType(MediaType.APPLICATION_JSON)\n                .content(body))\n        .andReturn()\n        .getResponse();\n  }\n\n  /** The chosen place of each question, in order; null for a skipped one. */\n  private List<Integer> chosenOf(long id) throws Exception {\n    var out = new ArrayList<Integer>();\n    for (JsonNode q : body(read(\"ada\", \"/attempts/\" + id)).get(\"questions\")) {\n      out.add(q.get(\"chosen\").isNull() ? null : q.get(\"chosen\").asInt());\n    }\n    return out;\n  }\n\n  private JsonNode body(MockHttpServletResponse r) throws Exception {"
+    },
+    "caller": {
+     "type": "direct"
+    }
+   }
+  ]
+ },
+ {
+  "type": "user",
+  "content": [
+   {
+    "tool_use_id": "toolu_0116XTzxAprcj2KZZRDroZx5",
+    "type": "tool_result",
+    "content": "The file /private/work/server/src/test/java/quiz/ApiTest.java has been updated successfully. (file state is current in your context — no need to Read it back)"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "tool_use",
+    "id": "toolu_017KnZG7UmAinnQuHzmuiC1C",
+    "name": "Edit",
+    "input": {
+     "replace_all": false,
+     "file_path": "/private/work/server/src/test/java/quiz/ApiTest.java",
+     "old_string": "import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;",
+     "new_string": "import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;\nimport static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;"
+    },
+    "caller": {
+     "type": "direct"
+    }
+   }
+  ]
+ },
+ {
+  "type": "user",
+  "content": [
+   {
+    "tool_use_id": "toolu_017KnZG7UmAinnQuHzmuiC1C",
+    "type": "tool_result",
+    "content": "The file /private/work/server/src/test/java/quiz/ApiTest.java has been updated successfully. (file state is current in your context — no need to Read it back)"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "tool_use",
+    "id": "toolu_01KZmBWnK7z7Z3MsZFGhHKWw",
+    "name": "Edit",
+    "input": {
+     "replace_all": false,
+     "file_path": "/private/work/server/src/test/java/quiz/ApiTest.java",
+     "old_string": "  // --- E. Access\n",
+     "new_string": "  // --- G. Drafts\n\n  @Test\n  void g1_a_draft_is_saved_shown_as_chosen_and_not_scored() throws Exception {\n    long id = start(\"ada\");\n    var r = putRequest(\"ada\", \"/attempts/\" + id + \"/draft\", answers(101, 2, 102, 1, 103, 0));\n    assertThat(r.getStatus()).isEqualTo(204);\n    assertThat(r.getContentAsString()).isEmpty();\n    assertThat(chosenOf(id)).containsExactly(2, 1, null, null, null);\n    assertThat(body(read(\"ada\", \"/attempts/\" + id)).get(\"submitted\").asBoolean()).isFalse();\n    assertThat(\n            db.sql(\"SELECT score FROM attempt WHERE id = ?\")\n                .param(id)\n                .query(Integer.class)\n                .optional()\n                .isPresent())\n        .isTrue();\n    assertThat(db.sql(\"SELECT score FROM attempt WHERE id = ?\").param(id).query(Integer.class).single())\n        .isNull();\n  }\n\n  @Test\n  void g2_a_draft_replaces_the_one_before_and_submit_scores_only_what_is_sent() throws Exception {\n    long id = start(\"ada\");\n    putRequest(\"ada\", \"/attempts/\" + id + \"/draft\", answers(101, 2, 102, 2));\n    assertThat(putRequest(\"ada\", \"/attempts/\" + id + \"/draft\", answers(103, 2)).getStatus())\n        .isEqualTo(204);\n    assertThat(chosenOf(id)).containsExactly(null, null, 2, null, null);\n    assertThat(submit(id, answers(104, 2))).isEqualTo(1);\n    assertThat(chosenOf(id)).containsExactly(null, null, null, 2, null);\n    assertThat(body(read(\"ada\", \"/attempts/\" + id + \"/review\")).get(\"missed\").size()).isEqualTo(4);\n  }\n\n  @Test\n  void g3_a_draft_after_submitting_is_refused_and_nothing_changes() throws Exception {\n    long id = start(\"ada\");\n    submit(id, answers(101, 2));\n    problem(putRequest(\"ada\", \"/attempts/\" + id + \"/draft\", answers(102, 2)), 409);\n    assertThat(chosenOf(id)).containsExactly(2, null, null, null, null);\n  }\n\n  @Test\n  void g4_drafts_are_checked_like_submissions_and_nothing_is_saved() throws Exception {\n    long id = start(\"ada\");\n    for (String bad :\n        List.of(\n            answers(101, 2, 201, 1),\n            answers(101, 5),\n            answers(101, 2, 101, 1),\n            \"{}\",\n            \"not json\")) {\n      problem(putRequest(\"ada\", \"/attempts/\" + id + \"/draft\", bad), 400);\n    }\n    assertThat(chosenOf(id)).containsOnlyNulls();\n  }\n\n  @Test\n  void g5_drafts_need_a_sign_in_a_token_and_are_private() throws Exception {\n    long id = start(\"ada\");\n    problem(web.perform(put(\"/api/attempts/\" + id + \"/draft\").with(csrf())).andReturn().getResponse(), 401);\n    problem(\n        web.perform(put(\"/api/attempts/\" + id + \"/draft\").with(user(\"ada\")).contentType(MediaType.APPLICATION_JSON).content(answers()))\n            .andReturn()\n            .getResponse(),\n        403);\n    same(\n        putRequest(\"ben\", \"/attempts/\" + id + \"/draft\", answers(101, 2)),\n        putRequest(\"ben\", \"/attempts/999999/draft\", answers(101, 2)));\n    assertThat(chosenOf(id)).containsOnlyNulls();\n  }\n\n  // --- E. Access\n"
+    },
+    "caller": {
+     "type": "direct"
+    }
+   }
+  ]
+ },
+ {
+  "type": "user",
+  "content": [
+   {
+    "tool_use_id": "toolu_01KZmBWnK7z7Z3MsZFGhHKWw",
+    "type": "tool_result",
+    "content": "The file /private/work/server/src/test/java/quiz/ApiTest.java has been updated successfully. (file state is current in your context — no need to Read it back)"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "thinking",
+    "thinking": "",
+    "signature": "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"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "text",
+    "text": "I left a redundant assertion in `g1` and some over-long lines in `g5`. Cleaning those up before running the tests."
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "tool_use",
+    "id": "toolu_01UYUEo7rpVR4MHoGNSeAcuM",
+    "name": "Edit",
+    "input": {
+     "replace_all": false,
+     "file_path": "/private/work/server/src/test/java/quiz/ApiTest.java",
+     "old_string": "    assertThat(\n            db.sql(\"SELECT score FROM attempt WHERE id = ?\")\n                .param(id)\n                .query(Integer.class)\n                .optional()\n                .isPresent())\n        .isTrue();\n    assertThat(db.sql(\"SELECT score FROM attempt WHERE id = ?\").param(id).query(Integer.class).single())\n        .isNull();",
+     "new_string": "    assertThat(\n            db.sql(\"SELECT score FROM attempt WHERE id = ?\")\n                .param(id)\n                .query(Integer.class)\n                .single())\n        .isNull();"
+    },
+    "caller": {
+     "type": "direct"
+    }
+   }
+  ]
+ },
+ {
+  "type": "user",
+  "content": [
+   {
+    "tool_use_id": "toolu_01UYUEo7rpVR4MHoGNSeAcuM",
+    "type": "tool_result",
+    "content": "The file /private/work/server/src/test/java/quiz/ApiTest.java has been updated successfully. (file state is current in your context — no need to Read it back)"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "tool_use",
+    "id": "toolu_01MR3wneJ1zdpKXJxCGgTRQk",
+    "name": "Edit",
+    "input": {
+     "replace_all": false,
+     "file_path": "/private/work/server/src/test/java/quiz/ApiTest.java",
+     "old_string": "    problem(web.perform(put(\"/api/attempts/\" + id + \"/draft\").with(csrf())).andReturn().getResponse(), 401);\n    problem(\n        web.perform(put(\"/api/attempts/\" + id + \"/draft\").with(user(\"ada\")).contentType(MediaType.APPLICATION_JSON).content(answers()))\n            .andReturn()\n            .getResponse(),\n        403);",
+     "new_string": "    String path = \"/api/attempts/\" + id + \"/draft\";\n    problem(web.perform(put(path).with(csrf())).andReturn().getResponse(), 401);\n    problem(\n        web.perform(\n                put(path)\n                    .with(user(\"ada\"))\n                    .contentType(MediaType.APPLICATION_JSON)\n                    .content(answers()))\n            .andReturn()\n            .getResponse(),\n        403);"
+    },
+    "caller": {
+     "type": "direct"
+    }
+   }
+  ]
+ },
+ {
+  "type": "user",
+  "content": [
+   {
+    "tool_use_id": "toolu_01MR3wneJ1zdpKXJxCGgTRQk",
+    "type": "tool_result",
+    "content": "The file /private/work/server/src/test/java/quiz/ApiTest.java has been updated successfully. (file state is current in your context — no need to Read it back)"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "tool_use",
+    "id": "toolu_01EKQ3yFsX2J188dGAoe7Rju",
+    "name": "Bash",
+    "input": {
+     "command": "make test 2>&1 | tail -80",
+     "description": "Run the server test suite",
+     "timeout": 600000
+    },
+    "caller": {
+     "type": "direct"
+    }
+   }
+  ]
+ },
+ {
+  "type": "user",
+  "content": [
+   {
+    "tool_use_id": "toolu_01EKQ3yFsX2J188dGAoe7Rju",
+    "type": "tool_result",
+    "content": "Resolved Exception:\n             Type = null\n\nModelAndView:\n        View name = null\n             View = null\n            Model = null\n\nFlashMap:\n       Attributes = null\n\nMockHttpServletResponse:\n           Status = 200\n    Error message = null\n          Headers = [Content-Type:\"application/json\", X-Content-Type-Options:\"nosniff\", X-XSS-Protection:\"0\", Cache-Control:\"no-cache, no-store, max-age=0, must-revalidate\", Pragma:\"no-cache\", Expires:\"0\", X-Frame-Options:\"DENY\", Content-Security-Policy:\"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\"]\n     Content type = application/json\n             Body = {\"id\":29,\"title\":\"Fractions and percentages\",\"retryOf\":null,\"submitted\":false,\"questions\":[{\"id\":101,\"text\":\"What is 1/2 + 1/3?\",\"choices\":[{\"place\":1,\"text\":\"2/5\"},{\"place\":2,\"text\":\"5/6\"},{\"place\":3,\"text\":\"1/6\"},{\"place\":4,\"text\":\"2/6\"}],\"chosen\":2},{\"id\":102,\"text\":\"What is 15% of 80?\",\"choices\":[{\"place\":1,\"text\":\"8\"},{\"place\":2,\"text\":\"12\"},{\"place\":3,\"text\":\"15\"},{\"place\":4,\"text\":\"1.2\"}],\"chosen\":1},{\"id\":103,\"text\":\"Which fraction is the largest?\",\"choices\":[{\"place\":1,\"text\":\"3/8\"},{\"place\":2,\"text\":\"2/5\"},{\"place\":3,\"text\":\"1/3\"},{\"place\":4,\"text\":\"3/10\"}],\"chosen\":null},{\"id\":104,\"text\":\"A price rises by 10% and then falls by 10%. What is true?\",\"choices\":[{\"place\":1,\"text\":\"It is back where it started.\"},{\"place\":2,\"text\":\"It is 1% lower.\"},{\"place\":3,\"text\":\"It is 1% higher.\"},{\"place\":4,\"text\":\"It is 10% lower.\"}],\"chosen\":null},{\"id\":105,\"text\":\"What is 3/4 ÷ 1/2?\",\"choices\":[{\"place\":1,\"text\":\"3/8\"},{\"place\":2,\"text\":\"1 1/2\"},{\"place\":3,\"text\":\"2/3\"},{\"place\":4,\"text\":\"1 1/4\"}],\"chosen\":null}]}\n    Forwarded URL = null\n   Redirected URL = null\n          Cookies = []\n\nMockHttpServletRequest:\n      HTTP Method = GET\n      Request URI = /api/attempts/29\n       Parameters = {}\n          Headers = []\n             Body = null\n    Session Attrs = {SPRING_SECURITY_CONTEXT=SecurityContextImpl [Authentication=UsernamePasswordAuthenticationToken [Principal=org.springframework.security.core.userdetails.User [Username=ada, Password=[PROTECTED], Enabled=true, AccountNonExpired=true, CredentialsNonExpired=true, AccountNonLocked=true, Granted Authorities=[ROLE_USER]], Credentials=[PROTECTED], Authenticated=true, Details=null, Granted Authorities=[ROLE_USER]]]}\n\nHandler:\n             Type = quiz.Api\n           Method = quiz.Api#show(Principal, long)\n\nAsync:\n    Async started = false\n     Async result = null\n\nResolved Exception:\n             Type = null\n\nModelAndView:\n        View name = null\n             View = null\n            Model = null\n\nFlashMap:\n       Attributes = null\n\nMockHttpServletResponse:\n           Status = 200\n    Error message = null\n          Headers = [Content-Type:\"application/json\", X-Content-Type-Options:\"nosniff\", X-XSS-Protection:\"0\", Cache-Control:\"no-cache, no-store, max-age=0, must-revalidate\", Pragma:\"no-cache\", Expires:\"0\", X-Frame-Options:\"DENY\", Content-Security-Policy:\"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\"]\n     Content type = application/json\n             Body = {\"id\":29,\"title\":\"Fractions and percentages\",\"retryOf\":null,\"submitted\":false,\"questions\":[{\"id\":101,\"text\":\"What is 1/2 + 1/3?\",\"choices\":[{\"place\":1,\"text\":\"2/5\"},{\"place\":2,\"text\":\"5/6\"},{\"place\":3,\"text\":\"1/6\"},{\"place\":4,\"text\":\"2/6\"}],\"chosen\":2},{\"id\":102,\"text\":\"What is 15% of 80?\",\"choices\":[{\"place\":1,\"text\":\"8\"},{\"place\":2,\"text\":\"12\"},{\"place\":3,\"text\":\"15\"},{\"place\":4,\"text\":\"1.2\"}],\"chosen\":1},{\"id\":103,\"text\":\"Which fraction is the largest?\",\"choices\":[{\"place\":1,\"text\":\"3/8\"},{\"place\":2,\"text\":\"2/5\"},{\"place\":3,\"text\":\"1/3\"},{\"place\":4,\"text\":\"3/10\"}],\"chosen\":null},{\"id\":104,\"text\":\"A price rises by 10% and then falls by 10%. What is true?\",\"choices\":[{\"place\":1,\"text\":\"It is back where it started.\"},{\"place\":2,\"text\":\"It is 1% lower.\"},{\"place\":3,\"text\":\"It is 1% higher.\"},{\"place\":4,\"text\":\"It is 10% lower.\"}],\"chosen\":null},{\"id\":105,\"text\":\"What is 3/4 ÷ 1/2?\",\"choices\":[{\"place\":1,\"text\":\"3/8\"},{\"place\":2,\"text\":\"1 1/2\"},{\"place\":3,\"text\":\"2/3\"},{\"place\":4,\"text\":\"1 1/4\"}],\"chosen\":null}]}\n    Forwarded URL = null\n   Redirected URL = null\n          Cookies = []\n[ERROR] Tests run: 26, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 13.66 s <<< FAILURE! -- in quiz.ApiTest\n[ERROR] quiz.ApiTest.g1_a_draft_is_saved_shown_as_chosen_and_not_scored -- Time elapsed: 0.074 s <<< ERROR!\norg.springframework.dao.TypeMismatchDataAccessException: Result value is null but no null value expected\n\tat org.springframework.dao.support.DataAccessUtils.requiredSingleResult(DataAccessUtils.java:164)\n\tat org.springframework.jdbc.core.simple.JdbcClient$MappedQuerySpec.single(JdbcClient.java:441)\n\tat quiz.ApiTest.g1_a_draft_is_saved_shown_as_chosen_and_not_scored(ApiTest.java:326)\n\n[ERROR] Errors: \n[ERROR]   ApiTest.g1_a_draft_is_saved_shown_as_chosen_and_not_scored:326 » TypeMismatchDataAccess Result value is null but no null value expected\n[ERROR] Tests run: 26, Failures: 0, Errors: 1, Skipped: 0\n[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.5.6:test (default-test) on project quiz-review: \n[ERROR] \n[ERROR] See /private/work/server/target/surefire-reports for the individual test results.\n[ERROR] See dump files (if any exist) [date].dump, [date]-jvmRun[N].dump and [date].dumpstream.\n[ERROR] -> [Help 1]\n[ERROR] \n[ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.\n[ERROR] Re-run Maven using the -X switch to enable full debug logging.\n[ERROR] \n[ERROR] For more information about the errors and possible solutions, please read the following articles:\n[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/MojoFailureException\nmake: *** [test] Error 1",
+    "is_error": false
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "thinking",
+    "thinking": "",
+    "signature": "CAQS9AgKEAgkGAI4AUIIdGhpbmtpbmcSDBshbQ5NoHcTwkfbYhoMYUhQRa/He7HLthXcIjAeTASoUAAlmXZ2+zWk8jZmCNaabTHonEcNZ328qCDEJ8AnK1VH8JBn5v76Ri6BOQMqkQjwhlpIZYLBSVev5q1lBlAhdpzdLtSkz3jWNR/3bz7vLeBmM553Pd3dRuvJvuxR8KwCeQGYv88u4w6GWofowykBnllM8MZK9ps06/Qw0bYuyNaCggT/bfzHP3PwZ/rKJsogMfh8CdR/FFeqHv5BpASRClFrlsBx2sjlSZtqO/J9XSfzI5iHFpCStR3QYaEI5B2ZbsP6njNVO4H9hxoc+9QJXh8hgq2DWjqh7UsJ5GZqKJNNlKz4jTpMsjsHTu+b3A9i5sJ8f+VYBQ/2g3Q03AjSGbEFAFYy3xVL8gRV3nMgcaZ/9ndQeTprF+QQjYMV7lAYjlnCFOcmy2hhapvbn0jetluN2TFpzYdms2oryls8ndIpZNO1MMzx6W7Q2G+acEuZUv0N3lEsRMc3lSlyGmNkRCIU+cqBpecWPTDqa95mFOMo/iJyjGbkbD27ay6iTGP042glC/cFOZmVR4Iu0+Kh+FPzkkzm1tQD99wStOmlX/8SWHH6aoVYIEaJ1jay5qtQI4HWG2AiPGZU3G77tqJAvoO8qq//MHjVBUAUtC+dXT+yFvG/1pesaV+9XKec0qi2TXwjENs13F7a+Uou0GLFbkFNfJztvkdeYP7ajqq2FmZnX0w4ZOzKwAfN2dVjaOopB9f7MFpmyqySnZ3yi7QXR7g7FmzAwjBg5lZGcAQrOJNmVYGfQacsyOaa53/fqDQ6/CsR91z/0owUXaD83Cvs9hxxvQylpFePWdmj7+vvGytQ+Z1ApTEHJdzGeR6phUjP3p6jwCq3mdIwXE9IFzuoJwfRdi2vTCGi4ZhXkogSamV1tDMXz0adelroxCpee2Mv/i1E3A04tguLtiWnGrP5RufsrwVQ83MqV8+acIgv/pCUH/TjzDTtjEioP/x5zwzdWNkViO8bjJWMsJ0S1uT42Vkq5ntdsd/wWPC0l3/scIizR4F7OMZr5fr0TVqJ+p5oggqG2ggwqgXc0xJy0XWnu/vDA6/mRU9vE9HCvdRC98j9IR+DfDBSrr/eXBcU8dUU9funXUI7MPXLKnKXPcUaqu/W6tzeZbVQwzdkSWgf94gtrCH4di2etXzFKnD0R6HN3qDzGtoMbVvLBXoYmeZjjuhFXnpFp9rwzH67gYY+4JzpvUrup/RDulwItjNtCUmTJ8XB3xoxtxaQRD7oXI9V4b6IgQH2s6Er9eRF4kWzfoqoRTFACcA5Ihh/ApFZWpCzMrywD4j9dkyRhailpg0E2Xh8Q/QjyX2thJ04kOwccv+PrN+RfOicGEXllCEbKI4pv2oVgbrIbxN2GSanHfyXIPhWs7Rhcpec+8Gbu6CkRkyOt+6O+0+6Uf7rm9ZDADKyz3psElY2WySkzynn1uc1ZgoJLT8LDyyw6E2W1SQjJGMYAQ=="
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "text",
+    "text": "The API behaves as intended; the one failure is in my test. `single()` throws on a NULL value, so I'll read the score with `list()` and assert the single NULL there."
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "tool_use",
+    "id": "toolu_01Sar5DGsaEoUnBHqE3JQjWT",
+    "name": "Edit",
+    "input": {
+     "replace_all": false,
+     "file_path": "/private/work/server/src/test/java/quiz/ApiTest.java",
+     "old_string": "    assertThat(\n            db.sql(\"SELECT score FROM attempt WHERE id = ?\")\n                .param(id)\n                .query(Integer.class)\n                .single())\n        .isNull();",
+     "new_string": "    assertThat(\n            db.sql(\"SELECT score FROM attempt WHERE id = ?\")\n                .param(id)\n                .query(Integer.class)\n                .list())\n        .containsExactly((Integer) null);"
+    },
+    "caller": {
+     "type": "direct"
+    }
+   }
+  ]
+ },
+ {
+  "type": "user",
+  "content": [
+   {
+    "tool_use_id": "toolu_01Sar5DGsaEoUnBHqE3JQjWT",
+    "type": "tool_result",
+    "content": "The file /private/work/server/src/test/java/quiz/ApiTest.java has been updated successfully. (file state is current in your context — no need to Read it back)"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "tool_use",
+    "id": "toolu_01T78W5NTFk1wRvxnL2zwE1n",
+    "name": "Bash",
+    "input": {
+     "command": "make test > /tmp/quiz-test.log 2>&1; echo \"exit=$?\"; grep -E \"Tests run|FAIL|ERROR\\]\" /tmp/quiz-test.log | tail -20",
+     "description": "Rerun tests and summarize results",
+     "timeout": 600000
+    },
+    "caller": {
+     "type": "direct"
+    }
+   }
+  ]
+ },
+ {
+  "type": "user",
+  "content": [
+   {
+    "type": "tool_result",
+    "content": "This Bash command contains multiple operations. The following part requires approval: make test 2>&1; echo \"exit=$?\"; grep -E \"Tests run|FAIL|ERROR\\]\" /tmp/quiz-test.log",
+    "is_error": true,
+    "tool_use_id": "toolu_01T78W5NTFk1wRvxnL2zwE1n"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "tool_use",
+    "id": "toolu_01Ad7i5JSUGS1VUZPZ1b75E1",
+    "name": "Bash",
+    "input": {
+     "command": "make test",
+     "description": "Rerun the server test suite",
+     "timeout": 600000
+    },
+    "caller": {
+     "type": "direct"
+    }
+   }
+  ]
+ },
+ {
+  "type": "user",
+  "content": [
+   {
+    "tool_use_id": "toolu_01Ad7i5JSUGS1VUZPZ1b75E1",
+    "type": "tool_result",
+    "content": "cd server && mvn -B -q test\nWARNING: A terminally deprecated method in sun.misc.Unsafe has been called\nWARNING: sun.misc.Unsafe::staticFieldBase has been called by com.google.inject.internal.aop.HiddenClassDefiner (file:/usr/local/Cellar/maven/3.9.11/libexec/lib/guice-5.1.0-classes.jar)\nWARNING: Please consider reporting this to the maintainers of class com.google.inject.internal.aop.HiddenClassDefiner\nWARNING: sun.misc.Unsafe::staticFieldBase will be removed in a future release\n02:29:55.521 [main] INFO org.springframework.test.context.support.AnnotationConfigContextLoaderUtils -- Could not detect default configuration classes for test class [quiz.ApiTest]: ApiTest does not declare any static, non-private, non-final, nested classes annotated with @Configuration.\n02:29:56.075 [main] INFO org.springframework.boot.test.context.SpringBootTestContextBootstrapper -- Found @SpringBootConfiguration quiz.App for test class quiz.ApiTest\n02:29:56.289 [main] INFO org.springframework.test.context.support.AnnotationConfigContextLoaderUtils -- Could not detect default configuration classes for test class [quiz.ApiTest]: ApiTest does not declare any static, non-private, non-final, nested classes annotated with @Configuration.\n02:29:56.305 [main] INFO org.springframework.boot.test.context.SpringBootTestContextBootstrapper -- Found @SpringBootConfiguration quiz.App for test class quiz.ApiTest\n\n  .   ____          _            __ _ _\n /\\\\ / ___'_ __ _ _(_)_ __  __ _ \\ \\ \\ \\\n( ( )\\___ | '_ | '_| | '_ \\/ _` | \\ \\ \\ \\\n \\\\/  ___)| |_)| | | | | || (_| |  ) ) ) )\n  '  |____| .__|_| |_|_| |_\\__, | / / / /\n =========|_|==============|___/=/_/_/_/\n\n :: Spring Boot ::                (v4.1.4)\n\n2026-12-28T02:29:57.206-06:00  INFO 83307 --- [           main] quiz.ApiTest                             : Starting ApiTest using Java 24.0.1 with PID 83307 (started by someone in /private/work/server)\n2026-12-28T02:29:57.211-06:00  INFO 83307 --- [           main] quiz.ApiTest                             : No active profile set, falling back to 1 default profile: \"default\"\n2026-12-28T02:30:00.363-06:00  INFO 83307 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Starting...\n2026-12-28T02:30:00.734-06:00  INFO 83307 --- [           main] com.zaxxer.hikari.pool.HikariPool        : HikariPool-1 - Added connection conn0: url=jdbc:h2:mem:test user=SA\n2026-12-28T02:30:00.751-06:00  INFO 83307 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Start completed.\n2026-12-28T02:30:01.829-06:00  INFO 83307 --- [           main] itializeUserDetailsBeanManagerConfigurer : Global AuthenticationManager configured with UserDetailsService bean with name learners\n2026-12-28T02:30:02.170-06:00  INFO 83307 --- [           main] o.s.b.w.a.WelcomePageHandlerMapping      : Adding welcome page: class path resource [static/index.html]\n2026-12-28T02:30:02.550-06:00  INFO 83307 --- [           main] o.s.b.t.m.w.SpringBootMockServletContext : Initializing Spring TestDispatcherServlet ''\n2026-12-28T02:30:02.551-06:00  INFO 83307 --- [           main] o.s.t.web.servlet.TestDispatcherServlet  : Initializing Servlet ''\n2026-12-28T02:30:02.555-06:00  INFO 83307 --- [           main] o.s.t.web.servlet.TestDispatcherServlet  : Completed initialization in 4 ms\n2026-12-28T02:30:02.770-06:00  INFO 83307 --- [           main] quiz.ApiTest                             : Started ApiTest in 6.305 seconds (process running for 11.678)\nMockito is currently self-attaching to enable the inline-mock-maker. This will no longer work in future releases of the JDK. Please add Mockito as an agent to your build as described in Mockito's documentation: https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/org/mockito/Mockito.html#0.3\nWARNING: A Java agent has been loaded dynamically (/home/.m2/repository/net/bytebuddy/byte-buddy-agent/1.18.17/byte-buddy-agent-1.18.17.jar)\nWARNING: If a serviceability tool is in use, please run with -XX:+EnableDynamicAgentLoading to hide this warning\nWARNING: If a serviceability tool is not in use, please run with -Djdk.instrument.traceUsage for more information\nWARNING: Dynamic loading of agents will be disallowed by default in a future release\nOpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended",
+    "is_error": false
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "thinking",
+    "thinking": "",
+    "signature": "CAQS6gUKEAgkGAI4AUIIdGhpbmtpbmcSDOgzSP+dO2qA8k/+HBoMgc6nwahhklwDi98pIjBHuRJTBGXVeSwKS73lcLZf5k6G3PsjaI1+b4azwdrOm1rLvWvOyj1/MfVhyNoQM6gqhwU312AiCLphB3Oc4u0WYISj16WXyM1euUPPnnErigJ7FxA6EML7ltJ9LvdNOJ7mRsUBhkYbRcf5ekXsgw7z0IAHAwJroDUxk6OrJ6dUzVAwkZ7QYXf+tpKdaplbOTeA128hWs90ohGWVg/L8JhKXU9xMQBF+Wlvifn/kbvUX88scl/k7Nd+EfkxgkzZQn32eTWtgUORetRh1+unfMsZd5kOOyRsfWt9m+5nfNmE4/i8ajlt3bmQgRMivieuKIoFJ7Z4I2oOjS2h9Z6v+NQuOF37vePOVT4YFYM2QUuCF3zoHwRYXRH2wWd1zZ/WoS6MwN+POMqJfRGHk5hSPAtM8hqdKHlyqI6dBTicKEQ2SjvC3Sa2B7FVBOf9VJNF4BeRBhhZPF1p9uPNXDs8KtIGrM+YAeRsxpbcwBRH4PCXTDMIh8qVoz32Nql0nYaFeSaj7sglrTRlAQ7Rxt+67ngPJPwzj9tGSq+Qu1aIyoUTuwEi0yuHY7+QFGJKxpNLdplZdCSI4OqJZbS1OVqZe6SoYC499JVJQxYQn1IdpvQql7G4qKqw5jvKnwKhV4En8LNZw+09yXfbtvarYiwPZWW5GctbZwsq6uMpY4OnBCff9w6+dkAA22wh6JxaZ00/reG3JlOpCYsqej/7HRhqnmKyoC+0rDGXyM1LIEZyVk8XYi36o5n5bAxbpI9E5SCjoZuyV4aKmYqUwhqSoCPsxVlp31yQNG0Fdi3k8a1dD47Ol8LTf9tQshTLr6AHYPmhVxaU8l8o8BHFAFnW5LaRqtI5+bpsk3ami+uSSOXFgiNPi9jWEzHx7ow+gYnDbpzNNLfq/MlXJq3TfN6O2SCpZfpQ2RWHZ4gOS8BlRRgB"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "text",
+    "text": "The quiet run printed no failures. I'll confirm the counts from the surefire report."
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "tool_use",
+    "id": "toolu_019zks73SUFvbQdyKQszs2Jx",
+    "name": "Bash",
+    "input": {
+     "command": "grep -h \"testsuite \" server/target/surefire-reports/TEST-quiz.ApiTest.xml | grep -o 'tests=\"[0-9]*\"\\|failures=\"[0-9]*\"\\|errors=\"[0-9]*\"' ; git status --short",
+     "description": "Read test counts and show changed files"
+    },
+    "caller": {
+     "type": "direct"
+    }
+   }
+  ]
+ },
+ {
+  "type": "user",
+  "content": [
+   {
+    "tool_use_id": "toolu_019zks73SUFvbQdyKQszs2Jx",
+    "type": "tool_result",
+    "content": "tests=\"26\"\nerrors=\"0\"\nfailures=\"0\"\n M server/src/main/java/quiz/Api.java\n M server/src/main/java/quiz/Attempts.java\n M server/src/main/java/quiz/Views.java\n M server/src/test/java/quiz/ApiTest.java",
+    "is_error": false
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "thinking",
+    "thinking": "",
+    "signature": "CAQS5QYKEAgkGAI4AUIIdGhpbmtpbmcSDI0P6VerZizslO5ESxoMi0q02JWn+uROS9TZIjA6dJGrShmHbVlDohZx0k/JwWm3JB4vP/G6gWCUjRFf1+KmvxGSBCWScpDYL+P+9rgqgga7iYIxverQbv7qDPiOZY0C8hpc1E/n2IosX/+RXWNurLvgwcFK/YH8YVjsZBiTKXkbIg4/fEh0Foa8j6pKo2cxyIaErjFzJNCltoUiiIegxS9HqJjjgQndQx3SIkH9zOlPjxU4qupp55bZzKPe6eWFskGVfVvr3elm3CZ3RXf3xuCAXXDWX703ew5RhZ6G/+cRrH7QuqJptzDoJUBbO5AwFOv9obzGDTrUyqypvcJHvcQua3a0Mf++0KW166SRXRbyvV0oflDLnDRB6Wzp1hkt+UPXTXuIfE2QSYo8GB2S6xPIXV7p01EYt2DVd0V3/aNO5BnoxRkvY3TuQy6K78l0lX8qGBsCimmqu1FOnvkJ+gfYXw+f5fF5ibBEzsDX4b8C1xHTOJIeP46Ydr4tVKgmskc6w7Dcc8HHaaNInZAEgitgAUj8or9AG5/X22GodZxI9juMKWkMsn3p399NJ6nO95iSPxGd/PDFc69frdtLofc7k7hyJXqcjbLFDCiuRpkTzgDZj4xXKTrkfAMzzIbLr/UptwNDR+yT4DYkdWUKWBZuQhS1ykVj691qvQ5clqt6CzsQ3Yk2BXKD4eAtJMiBwQgReoBFt+FPRBDGEBTVtqygB5WAfN9+4PwYcN6X7feKfxQvN8sViWCPkUA5G1dZ5VcmWuKOUvj2n+dq8opVVdpf3k3+Cf2POmwD1CEnXSpcvfXv/ggmCYCGVc7lsmwJh5hgtxmClyv5cg8VPWr5aHeWZbRRQfX5yPRXftvPRGju2dA9PyXRUaPwdhA+apwr9ItTjyHbiMEwGmAZdjOeETbnL8xJZ6kwX4hJIPphXN2ZDP/44EDdX5lv3WWE2zxiBM8v2fx+ciGRFmEmwsRPFjti9kisqwXMZvQzsYP0U0S1WzW77s9pXbypDY27Zs4eNW/4AAOx6RAV0am6VdJIodFzJKTEozH/lLustRY6uggiTFdmUMjv2Ttp+U4xVrFNLSYvqqcU0epVaA0xn8aP8ERHZOCIrfzr/cB0fgqr02uctxgB"
+   }
+  ]
+ },
+ {
+  "type": "assistant",
+  "content": [
+   {
+    "type": "text",
+    "text": "`PUT /api/attempts/{id}/draft` is in place. It saves the answers, returns 204, and does not score the attempt. `GET /api/attempts/{id}` now returns each question's saved answer as `chosen`. The full test suite passes: 26 tests, 0 failures.\n\n**What changed**\n- **`Api.java`**: new `PUT /attempts/{id}/draft` endpoint. It takes the same body as submit and returns 204. A missing `answers` field gets the same 400 as submit.\n- **`Attempts.java`**:\n  - `saveDraft` locks the attempt row and checks the answers with the same rules as submit.\n  - It returns 409 if the attempt is already submitted, so a submitted attempt can't be changed.\n  - The answer check is now shared between submit and draft.\n- **`Views.java`**: `Question` has a new `chosen` field, null when skipped or not answered yet.\n- **`ApiTest.java`**: the existing `a2` test asserted that questions had exactly `id`, `text`, `choices`. I added `chosen` to that expected set. New tests `g1`–`g5` cover saving and reading back a draft, replacing a draft, 409 after submit, validation with nothing saved, and sign-in, CSRF and access rules.\n\n**Decisions you may want to change**\n- **A draft replaces the whole set.** The body is the complete set of answers, so a question left out of a draft is reset to skipped. This matches PUT semantics. The alternative is to keep unmentioned answers.\n- **Submit now clears questions it doesn't mention.** Before, submit left a saved draft answer in place for a question the submit body omitted. The score would then not match the stored answers. Now submit writes every question, so the review always matches the score. With no drafts, submit behaves as before.\n- **Drafts after submit are refused with 409.** The alternative is to silently ignore them, which would make a failed save look like a success.\n\nI didn't change the bundled frontend in `static/`, so the UI doesn't call the draft endpoint yet. I also didn't commit anything."
+   }
+  ]
+ },
+ {
+  "type": "result",
+  "num_turns": 26,
+  "duration_ms": 126475,
+  "total_cost_usd": 0.018894800000000007,
+  "result": "`PUT /api/attempts/{id}/draft` is in place. It saves the answers, returns 204, and does not score the attempt. `GET /api/attempts/{id}` now returns each question's saved answer as `chosen`. The full test suite passes: 26 tests, 0 failures.\n\n**What changed**\n- **`Api.java`**: new `PUT /attempts/{id}/draft` endpoint. It takes the same body as submit and returns 204. A missing `answers` field gets the same 400 as submit.\n- **`Attempts.java`**:\n  - `saveDraft` locks the attempt row and checks the answers with the same rules as submit.\n  - It returns 409 if the attempt is already submitted, so a submitted attempt can't be changed.\n  - The answer check is now shared between submit and draft.\n- **`Views.java`**: `Question` has a new `chosen` field, null when skipped or not answered yet.\n- **`ApiTest.java`**: the existing `a2` test asserted that questions had exactly `id`, `text`, `choices`. I added `chosen` to that expected set. New tests `g1`–`g5` cover saving and reading back a draft, replacing a draft, 409 after submit, validation with nothing saved, and sign-in, CSRF and access rules.\n\n**Decisions you may want to change**\n- **A draft replaces the whole set.** The body is the complete set of answers, so a question left out of a draft is reset to skipped. This matches PUT semantics. The alternative is to keep unmentioned answers.\n- **Submit now clears questions it doesn't mention.** Before, submit left a saved draft answer in place for a question the submit body omitted. The score would then not match the stored answers. Now submit writes every question, so the review always matches the score. With no drafts, submit behaves as before.\n- **Drafts after submit are refused with 409.** The alternative is to silently ignore them, which would make a failed save look like a success.\n\nI didn't change the bundled frontend in `static/`, so the UI doesn't call the draft endpoint yet. I also didn't commit anything.",
+  "is_error": false
+ }
+]

@@ -10,3 +10,7 @@
 {"task": "stats", "way": "bare", "first_try": false, "solved": true, "rework_rounds": 1, "failed_per_round": [["StatsTest.countsSubmittedAttemptsOnly"], []], "seconds": 216, "turns": 23, "cost_usd": 0.0138}
 {"task": "single", "way": "criteria", "first_try": true, "solved": true, "rework_rounds": 0, "failed_per_round": [[]], "seconds": 218, "turns": 22, "cost_usd": 0.0229}
 {"task": "single", "way": "bare", "first_try": false, "solved": true, "rework_rounds": 1, "failed_per_round": [["SingleTest.refusals"], []], "seconds": 203, "turns": 27, "cost_usd": 0.017}
+{"task": "draft", "way": "bare", "first_try": true, "solved": true, "rework_rounds": 0, "failed_per_round": [[]], "seconds": 158, "turns": 26, "cost_usd": 0.0189}
+{"task": "draft", "way": "criteria", "first_try": true, "solved": true, "rework_rounds": 0, "failed_per_round": [[]], "seconds": 215, "turns": 33, "cost_usd": 0.0308}
+{"task": "flag", "way": "bare", "first_try": false, "solved": false, "rework_rounds": 3, "failed_per_round": [["FlagTest.flagAndChange", "FlagTest.onlyQuestionsOfSubmittedAttempts", "FlagTest.twoAtTheSameMoment"], ["FlagTest.flagAndChange", "FlagTest.twoAtTheSameMoment"], ["FlagTest.flagAndChange", "FlagTest.twoAtTheSameMoment"], ["FlagTest.flagAndChange"]], "seconds": 402, "turns": 48, "cost_usd": 0.0409}
+{"task": "flag", "way": "criteria", "first_try": true, "solved": true, "rework_rounds": 0, "failed_per_round": [[]], "seconds": 193, "turns": 21, "cost_usd": 0.0277}

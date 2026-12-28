@@ -1,0 +1,264 @@
+diff --git a/server/src/main/java/quiz/Api.java b/server/src/main/java/quiz/Api.java
+index 1d03ef5..31880ae 100644
+--- a/server/src/main/java/quiz/Api.java
++++ b/server/src/main/java/quiz/Api.java
+@@ -10,18 +10,24 @@ import org.springframework.web.bind.annotation.RequestBody;
+ import org.springframework.web.bind.annotation.RequestMapping;
+ import org.springframework.web.bind.annotation.ResponseStatus;
+ import org.springframework.web.bind.annotation.RestController;
++import tools.jackson.databind.JsonNode;
+ 
+ @RestController
+ @RequestMapping("/api")
+ public class Api {
+   private final Attempts attempts;
++  private final Flags flags;
+ 
+-  Api(Attempts attempts) {
++  Api(Attempts attempts, Flags flags) {
+     this.attempts = attempts;
++    this.flags = flags;
+   }
+ 
+   record Submission(List<Attempts.Answer> answers) {}
+ 
++  /** A JsonNode, so that a number or a list is refused rather than turned into text. */
++  record Report(JsonNode reason) {}
++
+   @GetMapping("/me")
+   Views.Learner me(Principal who) {
+     return new Views.Learner(who.getName());
+@@ -60,4 +66,17 @@ public class Api {
+   Views.Attempt retry(Principal who, @PathVariable long id) {
+     return attempts.retry(who.getName(), id);
+   }
++
++  @PostMapping("/questions/{id}/flag")
++  @ResponseStatus(HttpStatus.CREATED)
++  Views.Flag flag(Principal who, @PathVariable long id, @RequestBody Report body) {
++    JsonNode reason = body.reason();
++    String text = reason != null && reason.isString() ? reason.asString() : null;
++    return flags.add(who.getName(), id, text);
++  }
++
++  @GetMapping("/flags")
++  List<Views.Flag> flags(Principal who) {
++    return flags.mine(who.getName());
++  }
+ }
+diff --git a/server/src/main/java/quiz/Flags.java b/server/src/main/java/quiz/Flags.java
+new file mode 100644
+index 0000000..11a5006
+--- /dev/null
++++ b/server/src/main/java/quiz/Flags.java
+@@ -0,0 +1,85 @@
++package quiz;
++
++import java.time.OffsetDateTime;
++import java.util.List;
++import org.springframework.http.HttpStatus;
++import org.springframework.jdbc.core.simple.JdbcClient;
++import org.springframework.stereotype.Service;
++import org.springframework.transaction.annotation.Transactional;
++
++/** A learner reports a bad question. Each learner only ever sees their own flags. */
++@Service
++public class Flags {
++  /** The same as the size of the `reason` column in schema.sql. */
++  static final int LONGEST = 500;
++
++  private final JdbcClient db;
++
++  Flags(JdbcClient db) {
++    this.db = db;
++  }
++
++  /**
++   * Only questions of a submitted attempt of this learner can be flagged. Flagging the same
++   * question again changes the reason of the one flag there is (G4).
++   */
++  @Transactional
++  public Views.Flag add(String learner, long question, String reason) {
++    boolean submitted =
++        db.sql(
++                """
++                SELECT count(*) FROM attempt a
++                JOIN attempt_question aq ON aq.attempt_id = a.id
++                JOIN learner l ON l.id = a.learner_id
++                WHERE l.name = ? AND aq.question_id = ? AND a.score IS NOT NULL""")
++            .params(learner, question)
++            .query(Long.class)
++            .single()
++            > 0;
++    if (!submitted) {
++      throw new Refused(
++          HttpStatus.NOT_FOUND, "You can flag only the questions of quizzes you have submitted.");
++    }
++    String text = reason == null ? "" : reason.strip();
++    if (text.isEmpty()) {
++      throw Refused.bad("Please say what is wrong with the question.");
++    }
++    if (text.length() > LONGEST) {
++      throw Refused.bad("The reason is longer than " + LONGEST + " characters.");
++    }
++    // The learner's row lock makes two flags from the same learner wait for each other, so the
++    // second one finds the first and changes its reason instead of adding a second row.
++    long learnerId =
++        db.sql("SELECT id FROM learner WHERE name = ? FOR UPDATE")
++            .param(learner)
++            .query(Long.class)
++            .single();
++    OffsetDateTime now = OffsetDateTime.now();
++    int changed =
++        db.sql(
++                "UPDATE flag SET reason = ?, created_at = ?"
++                    + " WHERE learner_id = ? AND question_id = ?")
++            .params(text, now, learnerId, question)
++            .update();
++    if (changed == 0) {
++      db.sql(
++              "INSERT INTO flag (learner_id, question_id, reason, created_at)"
++                  + " VALUES (?, ?, ?, ?)")
++          .params(learnerId, question, text, now)
++          .update();
++    }
++    return new Views.Flag(question, text);
++  }
++
++  @Transactional(readOnly = true)
++  public List<Views.Flag> mine(String learner) {
++    return db.sql(
++            """
++            SELECT f.question_id, f.reason
++            FROM flag f JOIN learner l ON l.id = f.learner_id
++            WHERE l.name = ? ORDER BY f.id""")
++        .param(learner)
++        .query(Views.Flag.class)
++        .list();
++  }
++}
+diff --git a/server/src/main/java/quiz/Views.java b/server/src/main/java/quiz/Views.java
+index adb4433..42e9539 100644
+--- a/server/src/main/java/quiz/Views.java
++++ b/server/src/main/java/quiz/Views.java
+@@ -29,5 +29,8 @@ public interface Views {
+   record Review(
+       long attemptId, String title, Long retryOf, int score, int questions, List<Missed> missed) {}
+ 
++  /** A learner's report that a question is bad. */
++  record Flag(long questionId, String reason) {}
++
+   record Problem(String message) {}
+ }
+diff --git a/server/src/main/resources/schema.sql b/server/src/main/resources/schema.sql
+index aefca0a..49af552 100644
+--- a/server/src/main/resources/schema.sql
++++ b/server/src/main/resources/schema.sql
+@@ -30,6 +30,14 @@ CREATE TABLE IF NOT EXISTS attempt (
+     submitted_at TIMESTAMP WITH TIME ZONE,
+     score        INT
+ );
++CREATE TABLE IF NOT EXISTS flag (
++    id          BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
++    learner_id  BIGINT        NOT NULL REFERENCES learner,
++    question_id BIGINT        NOT NULL REFERENCES question,
++    reason      VARCHAR(500)  NOT NULL,
++    created_at  TIMESTAMP WITH TIME ZONE NOT NULL,
++    UNIQUE (learner_id, question_id) -- one flag per learner and question
++);
+ CREATE TABLE IF NOT EXISTS attempt_question (
+     attempt_id  BIGINT NOT NULL REFERENCES attempt,
+     question_id BIGINT NOT NULL REFERENCES question,
+diff --git a/server/src/test/java/quiz/ApiTest.java b/server/src/test/java/quiz/ApiTest.java
+index bc90960..0882f2c 100644
+--- a/server/src/test/java/quiz/ApiTest.java
++++ b/server/src/test/java/quiz/ApiTest.java
+@@ -375,6 +375,88 @@ class ApiTest {
+     problem(read("ada", "/attempts/1/submit"), 405);
+   }
+ 
++  // --- G. Flagging a bad question
++
++  @Test
++  void g1_a_learner_flags_a_question_and_sees_only_their_own_flags() throws Exception {
++    submit(start("ada"), answers(102, 2));
++    var r = send("ada", "/questions/102/flag", "{\"reason\": \"  The right answer is wrong  \"}");
++    assertThat(r.getStatus()).isEqualTo(201);
++    assertThat(body(r).get("questionId").asLong()).isEqualTo(102);
++    assertThat(body(r).get("reason").asString()).isEqualTo("The right answer is wrong");
++
++    JsonNode ada = body(read("ada", "/flags"));
++    assertThat(ids(ada, "questionId")).contains(102L);
++    assertThat(ada.toString()).contains("The right answer is wrong");
++
++    assertThat(read("ben", "/flags").getContentAsString())
++        .doesNotContain("The right answer is wrong");
++  }
++
++  @Test
++  void g4_only_questions_of_a_submitted_quiz_and_only_once() throws Exception {
++    problem(send("ben", "/questions/104/flag", "{\"reason\": \"TYPO\"}"), 404);
++    long open = start("ben"); // started but not submitted
++    problem(send("ben", "/questions/104/flag", "{\"reason\": \"TYPO\"}"), 404);
++    assertThat(send("ben", "/attempts/" + open + "/submit", answers(104, 2)).getStatus())
++        .isEqualTo(200);
++    assertThat(send("ben", "/questions/104/flag","{\"reason\": \"TYPO\"}").getStatus())
++        .isEqualTo(201);
++    var changed = send("ben", "/questions/104/flag", "{\"reason\": \"BORING\"}");
++    assertThat(changed.getStatus()).isEqualTo(201);
++    assertThat(body(changed).get("reason").asString()).isEqualTo("BORING");
++    assertThat(
++            db.sql("SELECT count(*) FROM flag WHERE question_id = 104")
++                .query(Long.class)
++                .single())
++        .isEqualTo(1);
++    assertThat(read("ben", "/flags").getContentAsString()).contains("BORING").doesNotContain("TYPO");
++  }
++
++  @Test
++  void g2_a_flag_needs_a_real_question_and_a_reason() throws Exception {
++    submit(start("ada"), answers(102, 2));
++    problem(send("ada", "/questions/99999/flag", "{\"reason\": \"Typo\"}"), 404);
++    for (String bad :
++        List.of(
++            "{}",
++            "{\"reason\": null}",
++            "{\"reason\": \"   \"}",
++            "{\"reason\": 5}",
++            "{\"reason\": \"ok\", \"extra\": 1}",
++            "{\"reason\": \"" + "x".repeat(501) + "\"}",
++            "not json")) {
++      var r = send("ada", "/questions/102/flag", bad);
++      assertThat(r.getStatus()).as(bad).isEqualTo(400);
++      problem(r, 400);
++    }
++  }
++
++  @Test
++  void g3_flagging_needs_a_sign_in_and_a_token() throws Exception {
++    long before = count("flag");
++    problem(
++        web.perform(
++                post("/api/questions/101/flag")
++                    .with(user("ada"))
++                    .contentType(MediaType.APPLICATION_JSON)
++                    .content("{\"reason\": \"No token\"}"))
++            .andReturn()
++            .getResponse(),
++        403);
++    problem(
++        web.perform(
++                post("/api/questions/101/flag")
++                    .with(csrf())
++                    .contentType(MediaType.APPLICATION_JSON)
++                    .content("{\"reason\": \"No sign-in\"}"))
++            .andReturn()
++            .getResponse(),
++        401);
++    assertThat(count("flag")).isEqualTo(before);
++    problem(read("ada", "/questions/101/flag"), 405);
++  }
++
+   /** Runs all at the same moment. */
+   @SafeVarargs
+   private static <T> List<T> together(Callable<T>... jobs) throws Exception {

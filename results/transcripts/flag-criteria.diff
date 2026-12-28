@@ -1,0 +1,281 @@
+diff --git a/server/src/main/java/quiz/Api.java b/server/src/main/java/quiz/Api.java
+index 1d03ef5..24dbdff 100644
+--- a/server/src/main/java/quiz/Api.java
++++ b/server/src/main/java/quiz/Api.java
+@@ -15,13 +15,17 @@ import org.springframework.web.bind.annotation.RestController;
+ @RequestMapping("/api")
+ public class Api {
+   private final Attempts attempts;
++  private final Flags flags;
+ 
+-  Api(Attempts attempts) {
++  Api(Attempts attempts, Flags flags) {
+     this.attempts = attempts;
++    this.flags = flags;
+   }
+ 
+   record Submission(List<Attempts.Answer> answers) {}
+ 
++  record FlagBody(String reason) {}
++
+   @GetMapping("/me")
+   Views.Learner me(Principal who) {
+     return new Views.Learner(who.getName());
+@@ -60,4 +64,15 @@ public class Api {
+   Views.Attempt retry(Principal who, @PathVariable long id) {
+     return attempts.retry(who.getName(), id);
+   }
++
++  @PostMapping("/questions/{id}/flag")
++  @ResponseStatus(HttpStatus.CREATED)
++  Views.Flag flag(Principal who, @PathVariable long id, @RequestBody FlagBody body) {
++    return flags.flag(who.getName(), id, body.reason);
++  }
++
++  @GetMapping("/flags")
++  List<Views.Flag> flags(Principal who) {
++    return flags.mine(who.getName());
++  }
+ }
+diff --git a/server/src/main/java/quiz/Flags.java b/server/src/main/java/quiz/Flags.java
+new file mode 100644
+index 0000000..8855e46
+--- /dev/null
++++ b/server/src/main/java/quiz/Flags.java
+@@ -0,0 +1,66 @@
++package quiz;
++
++import java.util.List;
++import java.util.Set;
++import org.springframework.jdbc.core.simple.JdbcClient;
++import org.springframework.stereotype.Service;
++import org.springframework.transaction.annotation.Transactional;
++
++/** A learner reports a bad question. Only questions from their own submitted attempts count. */
++@Service
++public class Flags {
++  private static final Set<String> REASONS = Set.of("WRONG_ANSWER", "UNCLEAR", "TYPO");
++
++  private final JdbcClient db;
++
++  Flags(JdbcClient db) {
++    this.db = db;
++  }
++
++  /** Flagging again changes the reason. The learner's row lock makes two requests take turns. */
++  @Transactional
++  public Views.Flag flag(String learner, long question, String reason) {
++    if (reason == null || !REASONS.contains(reason)) {
++      throw Refused.bad("The reason must be WRONG_ANSWER, UNCLEAR or TYPO.");
++    }
++    long learnerId =
++        db.sql("SELECT id FROM learner WHERE name = ? FOR UPDATE")
++            .param(learner)
++            .query(Long.class)
++            .single();
++    long seen =
++        db.sql(
++                """
++                SELECT count(*) FROM attempt_question aq
++                JOIN attempt a ON a.id = aq.attempt_id
++                WHERE a.learner_id = ? AND a.submitted_at IS NOT NULL AND aq.question_id = ?""")
++            .params(learnerId, question)
++            .query(Long.class)
++            .single();
++    if (seen == 0) {
++      throw Refused.noSuchQuestion();
++    }
++    int updated =
++        db.sql("UPDATE flag SET reason = ? WHERE learner_id = ? AND question_id = ?")
++            .params(reason, learnerId, question)
++            .update();
++    if (updated == 0) {
++      db.sql("INSERT INTO flag (learner_id, question_id, reason) VALUES (?, ?, ?)")
++          .params(learnerId, question, reason)
++          .update();
++    }
++    return new Views.Flag(question, reason);
++  }
++
++  @Transactional(readOnly = true)
++  public List<Views.Flag> mine(String learner) {
++    return db.sql(
++            """
++            SELECT f.question_id, f.reason FROM flag f
++            JOIN learner l ON l.id = f.learner_id
++            WHERE l.name = ? ORDER BY f.question_id""")
++        .param(learner)
++        .query(Views.Flag.class)
++        .list();
++  }
++}
+diff --git a/server/src/main/java/quiz/Refused.java b/server/src/main/java/quiz/Refused.java
+index b024a2f..e16621f 100644
+--- a/server/src/main/java/quiz/Refused.java
++++ b/server/src/main/java/quiz/Refused.java
+@@ -15,6 +15,11 @@ public class Refused extends RuntimeException {
+     return new Refused(HttpStatus.NOT_FOUND, "This attempt doesn't exist.");
+   }
+ 
++  /** The same answer for a question that doesn't exist and one that the learner never saw. */
++  static Refused noSuchQuestion() {
++    return new Refused(HttpStatus.NOT_FOUND, "This question doesn't exist.");
++  }
++
+   static Refused bad(String message) {
+     return new Refused(HttpStatus.BAD_REQUEST, message);
+   }
+diff --git a/server/src/main/java/quiz/Views.java b/server/src/main/java/quiz/Views.java
+index adb4433..1a7da81 100644
+--- a/server/src/main/java/quiz/Views.java
++++ b/server/src/main/java/quiz/Views.java
+@@ -29,5 +29,7 @@ public interface Views {
+   record Review(
+       long attemptId, String title, Long retryOf, int score, int questions, List<Missed> missed) {}
+ 
++  record Flag(long questionId, String reason) {}
++
+   record Problem(String message) {}
+ }
+diff --git a/server/src/main/resources/schema.sql b/server/src/main/resources/schema.sql
+index aefca0a..a63ee0e 100644
+--- a/server/src/main/resources/schema.sql
++++ b/server/src/main/resources/schema.sql
+@@ -37,3 +37,9 @@ CREATE TABLE IF NOT EXISTS attempt_question (
+     PRIMARY KEY (attempt_id, question_id),
+     FOREIGN KEY (question_id, chosen) REFERENCES choice (question_id, place)
+ );
++CREATE TABLE IF NOT EXISTS flag (
++    learner_id  BIGINT      NOT NULL REFERENCES learner,
++    question_id BIGINT      NOT NULL REFERENCES question,
++    reason      VARCHAR(20) NOT NULL CHECK (reason IN ('WRONG_ANSWER', 'UNCLEAR', 'TYPO')),
++    PRIMARY KEY (learner_id, question_id) -- one flag for each learner and question
++);
+diff --git a/server/src/test/java/quiz/ApiTest.java b/server/src/test/java/quiz/ApiTest.java
+index bc90960..af3c632 100644
+--- a/server/src/test/java/quiz/ApiTest.java
++++ b/server/src/test/java/quiz/ApiTest.java
+@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
+ import java.util.ArrayList;
+ import java.util.HashSet;
+ import java.util.List;
++import java.util.Set;
+ import java.util.concurrent.Callable;
+ import java.util.concurrent.CountDownLatch;
+ import java.util.concurrent.Executors;
+@@ -361,6 +362,115 @@ class ApiTest {
+         .getResponse();
+   }
+ 
++  // --- Flags: the four criteria of the flag request. ACCEPTANCE.md does not number them yet,
++  // so the numbers here follow the order of the request.
++
++  private int flag(String who, long question, String reason) throws Exception {
++    return send(who, "/questions/" + question + "/flag", "{\"reason\": \"" + reason + "\"}")
++        .getStatus();
++  }
++
++  private String flagged(String who, long question) {
++    return db.sql(
++            "SELECT f.reason FROM flag f JOIN learner l ON l.id = f.learner_id"
++                + " WHERE l.name = ? AND f.question_id = ?")
++        .params(who, question)
++        .query(String.class)
++        .optional()
++        .orElse(null);
++  }
++
++  private long flagRows(String who, long question) {
++    return db.sql(
++            "SELECT count(*) FROM flag f JOIN learner l ON l.id = f.learner_id"
++                + " WHERE l.name = ? AND f.question_id = ?")
++        .params(who, question)
++        .query(Long.class)
++        .single();
++  }
++
++  @Test
++  void flag1_only_three_reasons_and_nothing_else_is_refused_with_nothing_saved() throws Exception {
++    submit(start("ada"), answers());
++    String before = flagged("ada", 101);
++    for (String bad :
++        List.of(
++            "{\"reason\": \"WRONG\"}",
++            "{\"reason\": \"typo\"}",
++            "{\"reason\": \"\"}",
++            "{\"reason\": null}",
++            "{\"reason\": [\"TYPO\"]}",
++            "{}",
++            "{\"reason\": \"TYPO\", \"note\": \"x\"}",
++            "null",
++            "not json")) {
++      problem(send("ada", "/questions/101/flag", bad), 400);
++    }
++    assertThat(flagged("ada", 101)).isEqualTo(before);
++    for (String reason : List.of("WRONG_ANSWER", "UNCLEAR", "TYPO")) {
++      assertThat(flag("ada", 101, reason)).isEqualTo(201);
++    }
++  }
++
++  @Test
++  void flag2_one_flag_per_learner_and_question_and_the_last_reason_counts() throws Exception {
++    submit(start("ada"), answers());
++    var first = send("ada", "/questions/102/flag", "{\"reason\": \"WRONG_ANSWER\"}");
++    assertThat(first.getStatus()).isEqualTo(201);
++    assertThat(body(first).get("questionId").asLong()).isEqualTo(102);
++    assertThat(body(first).get("reason").asString()).isEqualTo("WRONG_ANSWER");
++    assertThat(flag("ada", 102, "TYPO")).isEqualTo(201);
++    assertThat(flagged("ada", 102)).isEqualTo("TYPO");
++    assertThat(flagRows("ada", 102)).isEqualTo(1);
++    for (int round = 0; round < 10; round++) {
++      List<Integer> statuses =
++          together(
++              () -> flag("ada", 104, "WRONG_ANSWER"),
++              () -> flag("ada", 104, "UNCLEAR"),
++              () -> flag("ada", 104, "TYPO"));
++      assertThat(statuses).containsOnly(201);
++      assertThat(flagRows("ada", 104)).isEqualTo(1);
++    }
++  }
++
++  @Test
++  void flag3_only_questions_of_the_learners_own_submitted_attempts() throws Exception {
++    // Quiz 2 has the questions 201 to 204. Ada has only an unsent attempt of it.
++    long unsent = body(send("ada", "/quizzes/2/attempts", "")).get("id").asLong();
++    same(send("ada", "/questions/201/flag", "{\"reason\": \"TYPO\"}"),
++        send("ada", "/questions/999999/flag", "{\"reason\": \"TYPO\"}"));
++    assertThat(flagged("ada", 201)).isNull();
++    // Ben submits quiz 2. That makes 201 his question, not Ada's.
++    long bens = body(send("ben", "/quizzes/2/attempts", "")).get("id").asLong();
++    assertThat(send("ben", "/attempts/" + bens + "/submit", answers()).getStatus()).isEqualTo(200);
++    assertThat(flag("ben", 201, "TYPO")).isEqualTo(201);
++    same(send("ada", "/questions/201/flag", "{\"reason\": \"TYPO\"}"),
++        send("ada", "/questions/999999/flag", "{\"reason\": \"TYPO\"}"));
++    assertThat(flagged("ada", 201)).isNull();
++    // Once Ada submits her own attempt, the question is hers to flag.
++    assertThat(send("ada", "/attempts/" + unsent + "/submit", answers()).getStatus()).isEqualTo(200);
++    assertThat(flag("ada", 201, "UNCLEAR")).isEqualTo(201);
++    assertThat(flagged("ada", 201)).isEqualTo("UNCLEAR");
++  }
++
++  @Test
++  void flag4_the_list_is_the_learners_own_and_ordered_by_question() throws Exception {
++    submit(start("ada"), answers());
++    assertThat(flag("ada", 105, "TYPO")).isEqualTo(201);
++    assertThat(flag("ada", 101, "UNCLEAR")).isEqualTo(201);
++    assertThat(flag("ada", 103, "WRONG_ANSWER")).isEqualTo(201);
++    JsonNode list = body(read("ada", "/flags"));
++    List<Long> ids = ids(list, "questionId");
++    assertThat(ids).isSorted().contains(101L, 103L, 105L);
++    assertThat(ids).doesNotHaveDuplicates();
++    for (JsonNode item : list) {
++      assertThat(new HashSet<>(item.propertyNames())).isEqualTo(Set.of("questionId", "reason"));
++    }
++    assertThat(flagged("ada", 101)).isEqualTo("UNCLEAR");
++    JsonNode bens = body(read("ben", "/flags"));
++    assertThat(ids(bens, "questionId")).doesNotContain(101L, 103L, 105L);
++  }
++
+   // --- F. Errors
+ 
+   @ParameterizedTest
