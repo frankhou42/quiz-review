@@ -1,0 +1,251 @@
+diff --git a/server/src/main/java/quiz/Api.java b/server/src/main/java/quiz/Api.java
+index 1d03ef5..c5bdfcb 100644
+--- a/server/src/main/java/quiz/Api.java
++++ b/server/src/main/java/quiz/Api.java
+@@ -6,6 +6,7 @@ import org.springframework.http.HttpStatus;
+ import org.springframework.web.bind.annotation.GetMapping;
+ import org.springframework.web.bind.annotation.PathVariable;
+ import org.springframework.web.bind.annotation.PostMapping;
++import org.springframework.web.bind.annotation.PutMapping;
+ import org.springframework.web.bind.annotation.RequestBody;
+ import org.springframework.web.bind.annotation.RequestMapping;
+ import org.springframework.web.bind.annotation.ResponseStatus;
+@@ -51,6 +52,15 @@ public class Api {
+     return attempts.submit(who.getName(), id, body.answers);
+   }
+ 
++  @PutMapping("/attempts/{id}/draft")
++  @ResponseStatus(HttpStatus.NO_CONTENT)
++  void draft(Principal who, @PathVariable long id, @RequestBody Submission body) {
++    if (body.answers == null) {
++      throw Refused.bad("The answers are missing.");
++    }
++    attempts.saveDraft(who.getName(), id, body.answers);
++  }
++
+   @GetMapping("/attempts/{id}/review")
+   Views.Review review(Principal who, @PathVariable long id) {
+     return attempts.review(who.getName(), id);
+diff --git a/server/src/main/java/quiz/Attempts.java b/server/src/main/java/quiz/Attempts.java
+index eb4b8cc..2ec56d8 100644
+--- a/server/src/main/java/quiz/Attempts.java
++++ b/server/src/main/java/quiz/Attempts.java
+@@ -61,7 +61,7 @@ public class Attempts {
+         a.retryOf,
+         a.score != null,
+         asked(id).stream()
+-            .map(q -> new Views.Question(q.id, q.text, choices.get(q.id)))
++            .map(q -> new Views.Question(q.id, q.text, choices.get(q.id), q.chosen))
+             .toList());
+   }
+ 
+@@ -73,6 +73,36 @@ public class Attempts {
+     if (a.score != null) {
+       return new Views.Result(id, a.score, asked.size());
+     }
++    Map<Long, Integer> chosen = checked(id, answers);
++    int score = 0;
++    for (Asked q : asked) {
++      Integer choice = chosen.get(q.id);
++      save(id, q.id, choice);
++      if (choice != null && choice == q.right) {
++        score++;
++      }
++    }
++    db.sql("UPDATE attempt SET score = ?, submitted_at = ? WHERE id = ?")
++        .params(score, OffsetDateTime.now(), id)
++        .update();
++    return new Views.Result(id, score, asked.size());
++  }
++
++  /** Saves the answers as they are now, without scoring. The whole set replaces the old one. */
++  @Transactional
++  public void saveDraft(String learner, long id, List<Answer> answers) {
++    Row a = find(learner, id, true);
++    if (a.score != null) {
++      throw Refused.conflict("This quiz is already submitted, so its answers can't change.");
++    }
++    Map<Long, Integer> chosen = checked(id, answers);
++    for (Asked q : asked(id)) {
++      save(id, q.id, chosen.get(q.id));
++    }
++  }
++
++  /** Refuses answers that don't fit the quiz. Returns the chosen place of each question sent. */
++  private Map<Long, Integer> checked(long id, List<Answer> answers) {
+     Map<Long, List<Views.Choice>> choices = choices(id);
+     Map<Long, Integer> chosen = new HashMap<>();
+     for (Answer answer : answers) {
+@@ -88,22 +118,13 @@ public class Attempts {
+       }
+       chosen.put(answer.questionId, answer.choice);
+     }
+-    int score = 0;
+-    for (Asked q : asked) {
+-      Integer choice = chosen.get(q.id);
+-      if (choice != null) {
+-        db.sql("UPDATE attempt_question SET chosen = ? WHERE attempt_id = ? AND question_id = ?")
+-            .params(choice, id, q.id)
+-            .update();
+-        if (choice == q.right) {
+-          score++;
+-        }
+-      }
+-    }
+-    db.sql("UPDATE attempt SET score = ?, submitted_at = ? WHERE id = ?")
+-        .params(score, OffsetDateTime.now(), id)
++    return chosen;
++  }
++
++  private void save(long attempt, long question, Integer choice) {
++    db.sql("UPDATE attempt_question SET chosen = ? WHERE attempt_id = ? AND question_id = ?")
++        .params(choice, attempt, question)
+         .update();
+-    return new Views.Result(id, score, asked.size());
+   }
+ 
+   @Transactional(readOnly = true)
+diff --git a/server/src/main/java/quiz/Views.java b/server/src/main/java/quiz/Views.java
+index adb4433..c610efe 100644
+--- a/server/src/main/java/quiz/Views.java
++++ b/server/src/main/java/quiz/Views.java
+@@ -10,7 +10,8 @@ public interface Views {
+ 
+   record Choice(int place, String text) {}
+ 
+-  record Question(long id, String text, List<Choice> choices) {}
++  /** `chosen` is the learner's own answer (place), null when skipped or not answered yet. */
++  record Question(long id, String text, List<Choice> choices, Integer chosen) {}
+ 
+   record Attempt(
+       long id, String title, Long retryOf, boolean submitted, List<Question> questions) {}
+diff --git a/server/src/test/java/quiz/ApiTest.java b/server/src/test/java/quiz/ApiTest.java
+index bc90960..38b79c5 100644
+--- a/server/src/test/java/quiz/ApiTest.java
++++ b/server/src/test/java/quiz/ApiTest.java
+@@ -5,6 +5,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
+ import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
++import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+ 
+ import java.util.ArrayList;
+ import java.util.HashSet;
+@@ -53,6 +54,26 @@ class ApiTest {
+         .getResponse();
+   }
+ 
++  private MockHttpServletResponse putRequest(String who, String path, String body) throws Exception {
++    return web.perform(
++            put("/api" + path)
++                .with(user(who))
++                .with(csrf())
++                .contentType(MediaType.APPLICATION_JSON)
++                .content(body))
++        .andReturn()
++        .getResponse();
++  }
++
++  /** The chosen place of each question, in order; null for a skipped one. */
++  private List<Integer> chosenOf(long id) throws Exception {
++    var out = new ArrayList<Integer>();
++    for (JsonNode q : body(read("ada", "/attempts/" + id)).get("questions")) {
++      out.add(q.get("chosen").isNull() ? null : q.get("chosen").asInt());
++    }
++    return out;
++  }
++
+   private JsonNode body(MockHttpServletResponse r) throws Exception {
+     return json.readTree(r.getContentAsString());
+   }
+@@ -117,7 +138,9 @@ class ApiTest {
+       assertThat(text.toLowerCase()).doesNotContain("right", "explanation", "denominator");
+     }
+     JsonNode q = body(r).get("questions").get(0);
+-    assertThat(new HashSet<>(q.propertyNames())).isEqualTo(new HashSet<>(List.of("id", "text", "choices")));
++    assertThat(new HashSet<>(q.propertyNames()))
++        .isEqualTo(new HashSet<>(List.of("id", "text", "choices", "chosen")));
++    assertThat(q.get("chosen").isNull()).isTrue();
+   }
+ 
+   @Test
+@@ -286,6 +309,79 @@ class ApiTest {
+     }
+   }
+ 
++  // --- G. Drafts
++
++  @Test
++  void g1_a_draft_is_saved_shown_as_chosen_and_not_scored() throws Exception {
++    long id = start("ada");
++    var r = putRequest("ada", "/attempts/" + id + "/draft", answers(101, 2, 102, 1, 103, 0));
++    assertThat(r.getStatus()).isEqualTo(204);
++    assertThat(r.getContentAsString()).isEmpty();
++    assertThat(chosenOf(id)).containsExactly(2, 1, null, null, null);
++    assertThat(body(read("ada", "/attempts/" + id)).get("submitted").asBoolean()).isFalse();
++    assertThat(
++            db.sql("SELECT score FROM attempt WHERE id = ?")
++                .param(id)
++                .query(Integer.class)
++                .list())
++        .containsExactly((Integer) null);
++  }
++
++  @Test
++  void g2_a_draft_replaces_the_one_before_and_submit_scores_only_what_is_sent() throws Exception {
++    long id = start("ada");
++    putRequest("ada", "/attempts/" + id + "/draft", answers(101, 2, 102, 2));
++    assertThat(putRequest("ada", "/attempts/" + id + "/draft", answers(103, 2)).getStatus())
++        .isEqualTo(204);
++    assertThat(chosenOf(id)).containsExactly(null, null, 2, null, null);
++    assertThat(submit(id, answers(104, 2))).isEqualTo(1);
++    assertThat(chosenOf(id)).containsExactly(null, null, null, 2, null);
++    assertThat(body(read("ada", "/attempts/" + id + "/review")).get("missed").size()).isEqualTo(4);
++  }
++
++  @Test
++  void g3_a_draft_after_submitting_is_refused_and_nothing_changes() throws Exception {
++    long id = start("ada");
++    submit(id, answers(101, 2));
++    problem(putRequest("ada", "/attempts/" + id + "/draft", answers(102, 2)), 409);
++    assertThat(chosenOf(id)).containsExactly(2, null, null, null, null);
++  }
++
++  @Test
++  void g4_drafts_are_checked_like_submissions_and_nothing_is_saved() throws Exception {
++    long id = start("ada");
++    for (String bad :
++        List.of(
++            answers(101, 2, 201, 1),
++            answers(101, 5),
++            answers(101, 2, 101, 1),
++            "{}",
++            "not json")) {
++      problem(putRequest("ada", "/attempts/" + id + "/draft", bad), 400);
++    }
++    assertThat(chosenOf(id)).containsOnlyNulls();
++  }
++
++  @Test
++  void g5_drafts_need_a_sign_in_a_token_and_are_private() throws Exception {
++    long id = start("ada");
++    String path = "/api/attempts/" + id + "/draft";
++    problem(web.perform(put(path).with(csrf())).andReturn().getResponse(), 401);
++    problem(
++        web.perform(
++                put(path)
++                    .with(user("ada"))
++                    .contentType(MediaType.APPLICATION_JSON)
++                    .content(answers()))
++            .andReturn()
++            .getResponse(),
++        403);
++    same(
++        putRequest("ben", "/attempts/" + id + "/draft", answers(101, 2)),
++        putRequest("ben", "/attempts/999999/draft", answers(101, 2)));
++    assertThat(chosenOf(id)).containsOnlyNulls();
++  }
++
+   // --- E. Access
+ 
+   @Test

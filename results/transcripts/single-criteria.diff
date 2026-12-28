@@ -1,0 +1,193 @@
+diff --git a/server/src/main/java/quiz/Api.java b/server/src/main/java/quiz/Api.java
+index 1d03ef5..74821c9 100644
+--- a/server/src/main/java/quiz/Api.java
++++ b/server/src/main/java/quiz/Api.java
+@@ -22,6 +22,8 @@ public class Api {
+ 
+   record Submission(List<Attempts.Answer> answers) {}
+ 
++  record Pick(Integer choice) {}
++
+   @GetMapping("/me")
+   Views.Learner me(Principal who) {
+     return new Views.Learner(who.getName());
+@@ -60,4 +62,13 @@ public class Api {
+   Views.Attempt retry(Principal who, @PathVariable long id) {
+     return attempts.retry(who.getName(), id);
+   }
++
++  @PostMapping("/attempts/{id}/questions/{questionId}/check")
++  Views.Verdict check(
++      Principal who, @PathVariable long id, @PathVariable long questionId, @RequestBody Pick body) {
++    if (body == null || body.choice == null) {
++      throw Refused.bad("Choose one of the choices first.");
++    }
++    return attempts.check(who.getName(), id, questionId, body.choice);
++  }
+ }
+diff --git a/server/src/main/java/quiz/Attempts.java b/server/src/main/java/quiz/Attempts.java
+index eb4b8cc..289d9a6 100644
+--- a/server/src/main/java/quiz/Attempts.java
++++ b/server/src/main/java/quiz/Attempts.java
+@@ -124,6 +124,31 @@ public class Attempts {
+     return new Views.Review(id, a.title, a.retryOf, a.score, asked.size(), missed);
+   }
+ 
++  /**
++   * Practising one missed question. Only says whether the choice is right, and writes nothing, so
++   * the attempt, its score and its review stay as they are (G2).
++   */
++  @Transactional(readOnly = true)
++  public Views.Verdict check(String learner, long id, long question, int choice) {
++    Row a = find(learner, id, false);
++    if (a.score == null) {
++      throw Refused.conflict("Submit this quiz first, then you can practise what you missed.");
++    }
++    Asked q =
++        missed(asked(id)).stream()
++            .filter(m -> m.id == question)
++            .findFirst()
++            .orElseThrow(
++                () ->
++                    new Refused(
++                        HttpStatus.NOT_FOUND,
++                        "This question isn't one you missed in this attempt."));
++    if (choices(id).get(question).stream().noneMatch(c -> c.place() == choice)) {
++      throw Refused.bad("That isn't one of the choices of this question.");
++    }
++    return new Views.Verdict(q.right == choice);
++  }
++
+   /** The row lock on the old attempt makes a second request wait and find the first retry (D4). */
+   @Transactional
+   public Views.Attempt retry(String learner, long id) {
+diff --git a/server/src/main/java/quiz/Views.java b/server/src/main/java/quiz/Views.java
+index adb4433..1574646 100644
+--- a/server/src/main/java/quiz/Views.java
++++ b/server/src/main/java/quiz/Views.java
+@@ -17,6 +17,9 @@ public interface Views {
+ 
+   record Result(long attemptId, int score, int questions) {}
+ 
++  /** Only whether the choice is right: no right choice, no explanation (G1). */
++  record Verdict(boolean right) {}
++
+   /** `yours` is null for a skipped question. */
+   record Missed(
+       long questionId,
+diff --git a/server/src/test/java/quiz/ApiTest.java b/server/src/test/java/quiz/ApiTest.java
+index bc90960..56678d9 100644
+--- a/server/src/test/java/quiz/ApiTest.java
++++ b/server/src/test/java/quiz/ApiTest.java
+@@ -286,6 +286,98 @@ class ApiTest {
+     }
+   }
+ 
++  // --- G. Practising a missed question (G1 to G4 are not yet in ACCEPTANCE.md)
++
++  private MockHttpServletResponse check(String who, long id, long question, String body)
++      throws Exception {
++    return send(who, "/attempts/" + id + "/questions/" + question + "/check", body);
++  }
++
++  /** Ada's attempt: 101 wrong, 102 right, 103 skipped, 104 wrong, 105 right. Missed: 101, 103, 104. */
++  private long missedAttempt() throws Exception {
++    long id = start("ada");
++    submit(id, answers(101, 1, 102, 2, 104, 3, 105, 2));
++    return id;
++  }
++
++  private boolean verdict(MockHttpServletResponse r) throws Exception {
++    assertThat(r.getStatus()).as(r.getContentAsString()).isEqualTo(200);
++    JsonNode b = body(r);
++    assertThat(new ArrayList<>(b.propertyNames())).containsExactly("right");
++    assertThat(b.get("right").isBoolean()).isTrue();
++    return b.get("right").asBoolean();
++  }
++
++  @Test
++  void g1_the_answer_says_only_right_or_wrong() throws Exception {
++    long id = missedAttempt();
++    assertThat(verdict(check("ada", id, 101, "{\"choice\": 2}"))).isTrue();
++    assertThat(verdict(check("ada", id, 101, "{\"choice\": 1}"))).isFalse();
++    assertThat(verdict(check("ada", id, 103, "{\"choice\": 2}"))).isTrue(); // skipped, so missed
++    assertThat(verdict(check("ada", id, 104, "{\"choice\": 4}"))).isFalse();
++  }
++
++  @Test
++  void g2_checking_changes_nothing() throws Exception {
++    long id = missedAttempt();
++    String review = read("ada", "/attempts/" + id + "/review").getContentAsString();
++    String shown = read("ada", "/attempts/" + id).getContentAsString();
++    var answersBefore = db.sql("SELECT * FROM attempt_question ORDER BY 1, 2").query().listOfRows();
++    var attemptsBefore = db.sql("SELECT * FROM attempt ORDER BY 1").query().listOfRows();
++    for (long q : List.of(101L, 103L, 104L)) {
++      verdict(check("ada", id, q, "{\"choice\": 2}"));
++      verdict(check("ada", id, q, "{\"choice\": 1}"));
++    }
++    assertThat(read("ada", "/attempts/" + id + "/review").getContentAsString()).isEqualTo(review);
++    assertThat(read("ada", "/attempts/" + id).getContentAsString()).isEqualTo(shown);
++    assertThat(db.sql("SELECT * FROM attempt_question ORDER BY 1, 2").query().listOfRows())
++        .isEqualTo(answersBefore);
++    assertThat(db.sql("SELECT * FROM attempt ORDER BY 1").query().listOfRows())
++        .isEqualTo(attemptsBefore);
++  }
++
++  @Test
++  void g3_only_missed_questions_of_a_submitted_attempt() throws Exception {
++    long id = missedAttempt();
++    problem(check("ada", id, 102, "{\"choice\": 2}"), 404); // answered right
++    problem(check("ada", id, 105, "{\"choice\": 2}"), 404); // answered right
++    problem(check("ada", id, 201, "{\"choice\": 2}"), 404); // a question of another quiz
++    problem(check("ada", id, 9999, "{\"choice\": 2}"), 404);
++    long open = start("ada");
++    problem(check("ada", open, 101, "{\"choice\": 2}"), 409); // not submitted
++  }
++
++  @Test
++  void g3_another_learners_attempt_looks_like_one_that_doesnt_exist() throws Exception {
++    long id = missedAttempt();
++    long open = start("ada");
++    for (long attempt : List.of(id, open)) {
++      same(
++          check("ben", attempt, 101, "{\"choice\": 2}"),
++          check("ben", 999999, 101, "{\"choice\": 2}"));
++    }
++  }
++
++  @Test
++  void g4_a_choice_the_question_doesnt_have_or_none_is_refused() throws Exception {
++    long id = missedAttempt();
++    for (String bad :
++        List.of(
++            "{\"choice\": 5}", // there are four choices
++            "{\"choice\": 0}",
++            "{\"choice\": -1}",
++            "{\"choice\": null}",
++            "{}",
++            "{\"choice\": \"2\"}",
++            "{\"choice\": 2.5}",
++            "",
++            "null")) {
++      var r = check("ada", id, 101, bad);
++      assertThat(r.getStatus()).as(bad).isEqualTo(400);
++      problem(r, 400);
++    }
++  }
++
+   // --- E. Access
+ 
+   @Test
+@@ -294,7 +386,11 @@ class ApiTest {
+     for (String path : List.of("/me", "/quizzes", "/attempts/" + id, "/attempts/" + id + "/review", "/x")) {
+       problem(web.perform(get("/api" + path)).andReturn().getResponse(), 401);
+     }
+-    for (String path : List.of("/quizzes/1/attempts", "/attempts/" + id + "/submit")) {
++    for (String path :
++        List.of(
++            "/quizzes/1/attempts",
++            "/attempts/" + id + "/submit",
++            "/attempts/" + id + "/questions/101/check")) {
+       problem(web.perform(post("/api" + path).with(csrf())).andReturn().getResponse(), 401);
+     }
+   }

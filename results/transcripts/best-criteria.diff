@@ -1,0 +1,173 @@
+diff --git a/server/src/main/java/quiz/Api.java b/server/src/main/java/quiz/Api.java
+index 1d03ef5..6f3a3da 100644
+--- a/server/src/main/java/quiz/Api.java
++++ b/server/src/main/java/quiz/Api.java
+@@ -38,6 +38,11 @@ public class Api {
+     return attempts.start(who.getName(), id);
+   }
+ 
++  @GetMapping("/quizzes/{id}/best")
++  Views.Result best(Principal who, @PathVariable long id) {
++    return attempts.best(who.getName(), id);
++  }
++
+   @GetMapping("/attempts/{id}")
+   Views.Attempt show(Principal who, @PathVariable long id) {
+     return attempts.show(who.getName(), id);
+diff --git a/server/src/main/java/quiz/Attempts.java b/server/src/main/java/quiz/Attempts.java
+index eb4b8cc..9972489 100644
+--- a/server/src/main/java/quiz/Attempts.java
++++ b/server/src/main/java/quiz/Attempts.java
+@@ -51,6 +51,33 @@ public class Attempts {
+     return show(learner, id);
+   }
+ 
++  /**
++   * The learner's best submitted full attempt of a quiz. Retries never count (G1), only the
++   * learner's own attempts do (G2), and with equal scores the attempt started first wins (G3).
++   */
++  @Transactional(readOnly = true)
++  public Views.Result best(String learner, long quiz) {
++    if (db.sql("SELECT count(*) FROM quiz WHERE id = ?").param(quiz).query(Long.class).single()
++        == 0) {
++      throw new Refused(HttpStatus.NOT_FOUND, "This quiz doesn't exist.");
++    }
++    return db.sql(
++            """
++            SELECT a.id AS attempt_id, a.score, count(aq.question_id) AS questions
++            FROM attempt a
++            JOIN learner l ON l.id = a.learner_id
++            JOIN attempt_question aq ON aq.attempt_id = a.id
++            WHERE a.quiz_id = ? AND l.name = ? AND a.retry_of IS NULL AND a.score IS NOT NULL
++            GROUP BY a.id, a.score
++            ORDER BY a.score DESC, a.id ASC
++            FETCH FIRST 1 ROWS ONLY""")
++        .params(quiz, learner)
++        .query(Views.Result.class)
++        .optional()
++        .orElseThrow(
++            () -> new Refused(HttpStatus.NOT_FOUND, "You haven't submitted this quiz yet."));
++  }
++
+   @Transactional(readOnly = true)
+   public Views.Attempt show(String learner, long id) {
+     Row a = find(learner, id, false);
+diff --git a/server/src/test/java/quiz/ApiTest.java b/server/src/test/java/quiz/ApiTest.java
+index bc90960..8ead943 100644
+--- a/server/src/test/java/quiz/ApiTest.java
++++ b/server/src/test/java/quiz/ApiTest.java
+@@ -23,7 +23,9 @@ import org.springframework.http.MediaType;
+ import org.springframework.jdbc.core.simple.JdbcClient;
+ import org.springframework.mock.web.MockHttpServletResponse;
+ import org.springframework.mock.web.MockHttpSession;
++import org.springframework.security.crypto.password.PasswordEncoder;
+ import org.springframework.test.web.servlet.MockMvc;
++import org.springframework.transaction.annotation.Transactional;
+ import tools.jackson.databind.JsonNode;
+ import tools.jackson.databind.ObjectMapper;
+ 
+@@ -37,6 +39,7 @@ class ApiTest {
+   @Autowired MockMvc web;
+   @Autowired JdbcClient db;
+   @Autowired ObjectMapper json;
++  @Autowired PasswordEncoder passwords;
+ 
+   private MockHttpServletResponse read(String who, String path) throws Exception {
+     return web.perform(get("/api" + path).with(user(who))).andReturn().getResponse();
+@@ -291,7 +294,9 @@ class ApiTest {
+   @Test
+   void e1_nothing_without_a_sign_in() throws Exception {
+     long id = start("ada");
+-    for (String path : List.of("/me", "/quizzes", "/attempts/" + id, "/attempts/" + id + "/review", "/x")) {
++    for (String path :
++        List.of(
++            "/me", "/quizzes", "/quizzes/1/best", "/attempts/" + id, "/attempts/" + id + "/review", "/x")) {
+       problem(web.perform(get("/api" + path)).andReturn().getResponse(), 401);
+     }
+     for (String path : List.of("/quizzes/1/attempts", "/attempts/" + id + "/submit")) {
+@@ -375,6 +380,85 @@ class ApiTest {
+     problem(read("ada", "/attempts/1/submit"), 405);
+   }
+ 
++  // --- G. Best result (criteria not yet in ACCEPTANCE.md)
++
++  /** A learner of their own, so that the results of other tests can't change the answer. */
++  private String newLearner(String name) {
++    db.sql("INSERT INTO learner (name, password) VALUES (?, ?)")
++        .params(name, passwords.encode("not-used"))
++        .update();
++    return name;
++  }
++
++  private int submitAs(String who, long id, String answers) throws Exception {
++    var r = send(who, "/attempts/" + id + "/submit", answers);
++    assertThat(r.getStatus()).as(r.getContentAsString()).isEqualTo(200);
++    return body(r).get("score").asInt();
++  }
++
++  @Test
++  @Transactional
++  void g1_a_retry_never_counts() throws Exception {
++    String me = newLearner("g1-learner");
++    long full = start(me);
++    assertThat(submitAs(me, full, answers(101, 2, 102, 2))).isEqualTo(2);
++    // The retry holds the three missed questions; all three right gives 3, which is more than 2.
++    long retry = body(send(me, "/attempts/" + full + "/retry", "")).get("id").asLong();
++    assertThat(submitAs(me, retry, answers(103, 2, 104, 2, 105, 2))).isEqualTo(3);
++    JsonNode best = body(read(me, "/quizzes/" + QUIZ + "/best"));
++    assertThat(best.get("attemptId").asLong()).isEqualTo(full);
++    assertThat(best.get("score").asInt()).isEqualTo(2);
++    assertThat(best.get("questions").asInt()).isEqualTo(5);
++  }
++
++  @Test
++  @Transactional
++  void g2_only_the_learners_own_submitted_attempts_count() throws Exception {
++    String me = newLearner("g2-learner");
++    long open = start(me); // started, never submitted
++    long mine = start(me);
++    assertThat(submitAs(me, mine, answers(101, 2))).isEqualTo(1);
++    long theirs = start("ben");
++    assertThat(submitAs("ben", theirs, answers(101, 2, 102, 2, 103, 2, 104, 2, 105, 2)))
++        .isEqualTo(5);
++    JsonNode best = body(read(me, "/quizzes/" + QUIZ + "/best"));
++    assertThat(best.get("attemptId").asLong()).isEqualTo(mine);
++    assertThat(best.get("score").asInt()).isEqualTo(1);
++    assertThat(best.get("attemptId").asLong()).isNotEqualTo(open);
++    assertThat(body(read("ben", "/quizzes/" + QUIZ + "/best")).get("attemptId").asLong())
++        .isEqualTo(theirs);
++  }
++
++  @Test
++  @Transactional
++  void g3_with_equal_scores_the_attempt_started_first_wins() throws Exception {
++    String me = newLearner("g3-learner");
++    long first = start(me);
++    long second = start(me);
++    // The later attempt is submitted first; the earlier one still wins the tie.
++    assertThat(submitAs(me, second, answers(101, 2, 102, 2, 103, 2))).isEqualTo(3);
++    assertThat(submitAs(me, first, answers(104, 2, 105, 2, 101, 2))).isEqualTo(3);
++    JsonNode tie = body(read(me, "/quizzes/" + QUIZ + "/best"));
++    assertThat(tie.get("attemptId").asLong()).isEqualTo(first);
++    assertThat(tie.get("score").asInt()).isEqualTo(3);
++    // A higher score wins, even when it comes later.
++    long third = start(me);
++    assertThat(submitAs(me, third, answers(101, 2, 102, 2, 103, 2, 104, 2))).isEqualTo(4);
++    JsonNode higher = body(read(me, "/quizzes/" + QUIZ + "/best"));
++    assertThat(higher.get("attemptId").asLong()).isEqualTo(third);
++    assertThat(higher.get("score").asInt()).isEqualTo(4);
++  }
++
++  @Test
++  @Transactional
++  void g4_no_submitted_attempt_or_no_quiz_is_404() throws Exception {
++    String me = newLearner("g4-learner");
++    problem(read(me, "/quizzes/" + QUIZ + "/best"), 404);
++    start(me); // started, not submitted
++    problem(read(me, "/quizzes/" + QUIZ + "/best"), 404);
++    problem(read(me, "/quizzes/99/best"), 404);
++  }
++
+   /** Runs all at the same moment. */
+   @SafeVarargs
+   private static <T> List<T> together(Callable<T>... jobs) throws Exception {

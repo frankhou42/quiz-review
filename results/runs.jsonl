@@ -1,0 +1,16 @@
+{"task": "history", "way": "bare", "first_try": false, "solved": true, "rework_rounds": 1, "failed_per_round": [["HistoryTest.ownAttemptsNewestFirst"], []], "seconds": 191, "turns": 26, "cost_usd": 0.0171}
+{"task": "history", "way": "criteria", "first_try": true, "solved": true, "rework_rounds": 0, "failed_per_round": [[]], "seconds": 156, "turns": 20, "cost_usd": 0.0197}
+{"task": "best", "way": "criteria", "first_try": true, "solved": true, "rework_rounds": 0, "failed_per_round": [[]], "seconds": 259, "turns": 30, "cost_usd": 0.0307}
+{"task": "best", "way": "bare", "first_try": false, "solved": true, "rework_rounds": 1, "failed_per_round": [["BestTest.aPerfectRetryDoesntBeatAFullAttempt"], []], "seconds": 249, "turns": 28, "cost_usd": 0.0242}
+{"task": "delete", "way": "bare", "first_try": false, "solved": true, "rework_rounds": 1, "failed_per_round": [["DeleteTest.deletesWithAllRetries"], []], "seconds": 201, "turns": 34, "cost_usd": 0.0196}
+{"task": "delete", "way": "criteria", "first_try": true, "solved": true, "rework_rounds": 0, "failed_per_round": [[]], "seconds": 249, "turns": 38, "cost_usd": 0.0303}
+{"task": "notes", "way": "criteria", "first_try": true, "solved": true, "rework_rounds": 0, "failed_per_round": [[]], "seconds": 290, "turns": 39, "cost_usd": 0.0395}
+{"task": "notes", "way": "bare", "first_try": false, "solved": false, "rework_rounds": 3, "failed_per_round": [["NotesTest.refusals", "NotesTest.setChangeRemove"], ["NotesTest.setChangeRemove"], ["NotesTest.setChangeRemove"], ["NotesTest.setChangeRemove"]], "seconds": 330, "turns": 41, "cost_usd": 0.0316}
+{"task": "stats", "way": "criteria", "first_try": true, "solved": true, "rework_rounds": 0, "failed_per_round": [[]], "seconds": 180, "turns": 23, "cost_usd": 0.0224}
+{"task": "stats", "way": "bare", "first_try": false, "solved": true, "rework_rounds": 1, "failed_per_round": [["StatsTest.countsSubmittedAttemptsOnly"], []], "seconds": 216, "turns": 23, "cost_usd": 0.0138}
+{"task": "single", "way": "criteria", "first_try": true, "solved": true, "rework_rounds": 0, "failed_per_round": [[]], "seconds": 218, "turns": 22, "cost_usd": 0.0229}
+{"task": "single", "way": "bare", "first_try": false, "solved": true, "rework_rounds": 1, "failed_per_round": [["SingleTest.refusals"], []], "seconds": 203, "turns": 27, "cost_usd": 0.017}
+{"task": "draft", "way": "bare", "first_try": true, "solved": true, "rework_rounds": 0, "failed_per_round": [[]], "seconds": 158, "turns": 26, "cost_usd": 0.0189}
+{"task": "draft", "way": "criteria", "first_try": true, "solved": true, "rework_rounds": 0, "failed_per_round": [[]], "seconds": 215, "turns": 33, "cost_usd": 0.0308}
+{"task": "flag", "way": "bare", "first_try": false, "solved": false, "rework_rounds": 3, "failed_per_round": [["FlagTest.flagAndChange", "FlagTest.onlyQuestionsOfSubmittedAttempts", "FlagTest.twoAtTheSameMoment"], ["FlagTest.flagAndChange", "FlagTest.twoAtTheSameMoment"], ["FlagTest.flagAndChange", "FlagTest.twoAtTheSameMoment"], ["FlagTest.flagAndChange"]], "seconds": 402, "turns": 48, "cost_usd": 0.0409}
+{"task": "flag", "way": "criteria", "first_try": true, "solved": true, "rework_rounds": 0, "failed_per_round": [[]], "seconds": 193, "turns": 21, "cost_usd": 0.0277}

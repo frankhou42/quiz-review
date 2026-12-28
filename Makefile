@@ -1,4 +1,4 @@
-.PHONY: build run test e2e
+.PHONY: build run test e2e compare
 JAR = server/target/quiz-review.jar
 
 build:
@@ -15,3 +15,6 @@ test:
 
 e2e: build
 	cd e2e && npm ci --no-audit --no-fund && sh run.sh
+
+compare: # 16 runs of Claude Code, about an hour; needs a signed-in `claude`. Finished runs are kept.
+	python3 experiment/run.py --out $(or $(OUT),out/results)

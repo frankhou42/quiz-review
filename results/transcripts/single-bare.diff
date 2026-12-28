@@ -1,0 +1,112 @@
+diff --git a/server/src/main/java/quiz/Api.java b/server/src/main/java/quiz/Api.java
+index 1d03ef5..651b859 100644
+--- a/server/src/main/java/quiz/Api.java
++++ b/server/src/main/java/quiz/Api.java
+@@ -22,6 +22,8 @@ public class Api {
+ 
+   record Submission(List<Attempts.Answer> answers) {}
+ 
++  record Guess(Integer choice) {}
++
+   @GetMapping("/me")
+   Views.Learner me(Principal who) {
+     return new Views.Learner(who.getName());
+@@ -60,4 +62,13 @@ public class Api {
+   Views.Attempt retry(Principal who, @PathVariable long id) {
+     return attempts.retry(who.getName(), id);
+   }
++
++  @PostMapping("/attempts/{id}/questions/{questionId}/check")
++  Views.Practice check(
++      Principal who, @PathVariable long id, @PathVariable long questionId, @RequestBody Guess body) {
++    if (body.choice == null) {
++      throw Refused.bad("The choice is missing.");
++    }
++    return attempts.check(who.getName(), id, questionId, body.choice);
++  }
+ }
+diff --git a/server/src/main/java/quiz/Attempts.java b/server/src/main/java/quiz/Attempts.java
+index eb4b8cc..5387186 100644
+--- a/server/src/main/java/quiz/Attempts.java
++++ b/server/src/main/java/quiz/Attempts.java
+@@ -124,6 +124,27 @@ public class Attempts {
+     return new Views.Review(id, a.title, a.retryOf, a.score, asked.size(), missed);
+   }
+ 
++  /** Practise one missed question again. Nothing is saved; only right or wrong comes back. */
++  @Transactional(readOnly = true)
++  public Views.Practice check(String learner, long id, long questionId, int choice) {
++    Row a = find(learner, id, false);
++    if (a.score == null) {
++      throw Refused.conflict("Submit this quiz first, then you can practise what you missed.");
++    }
++    Asked q =
++        missed(asked(id)).stream()
++            .filter(m -> m.id == questionId)
++            .findFirst()
++            .orElseThrow(
++                () -> new Refused(HttpStatus.NOT_FOUND, "This question isn't in your review."));
++    boolean isChoice =
++        choices(id).getOrDefault(questionId, List.of()).stream().anyMatch(c -> c.place() == choice);
++    if (!isChoice) {
++      throw Refused.bad("That answer isn't a choice of this question.");
++    }
++    return new Views.Practice(choice == q.right);
++  }
++
+   /** The row lock on the old attempt makes a second request wait and find the first retry (D4). */
+   @Transactional
+   public Views.Attempt retry(String learner, long id) {
+diff --git a/server/src/main/java/quiz/Views.java b/server/src/main/java/quiz/Views.java
+index adb4433..f76f7d5 100644
+--- a/server/src/main/java/quiz/Views.java
++++ b/server/src/main/java/quiz/Views.java
+@@ -29,5 +29,8 @@ public interface Views {
+   record Review(
+       long attemptId, String title, Long retryOf, int score, int questions, List<Missed> missed) {}
+ 
++  /** Whether the choice was the right one for a missed question. */
++  record Practice(boolean right) {}
++
+   record Problem(String message) {}
+ }
+diff --git a/server/src/test/java/quiz/ApiTest.java b/server/src/test/java/quiz/ApiTest.java
+index bc90960..45709ef 100644
+--- a/server/src/test/java/quiz/ApiTest.java
++++ b/server/src/test/java/quiz/ApiTest.java
+@@ -375,6 +375,35 @@ class ApiTest {
+     problem(read("ada", "/attempts/1/submit"), 405);
+   }
+ 
++  // --- G. Practise a missed question
++
++  @Test
++  void g1_a_missed_question_can_be_checked_again() throws Exception {
++    long id = start("ada");
++    String check = "/attempts/" + id + "/questions/101/check";
++    problem(send("ada", check, "{\"choice\": 2}"), 409); // not submitted yet
++    submit(id, answers(101, 1, 102, 2)); // 101 wrong, 102 right, 103 to 105 skipped
++    assertThat(body(send("ada", check, "{\"choice\": 2}")).get("right").asBoolean()).isTrue();
++    assertThat(body(send("ada", check, "{\"choice\": 1}")).get("right").asBoolean()).isFalse();
++    assertThat(body(send("ada", check, "{\"choice\": 1}")).size()).isEqualTo(1);
++    problem(send("ada", "/attempts/" + id + "/questions/102/check", "{\"choice\": 2}"), 404);
++    problem(send("ada", "/attempts/" + id + "/questions/9999/check", "{\"choice\": 2}"), 404);
++    problem(send("ada", "/attempts/" + id + "/questions/103/check", "{\"choice\": 5}"), 400);
++    problem(send("ada", "/attempts/" + id + "/questions/103/check", "{}"), 400);
++    problem(send("ada", "/attempts/" + id + "/questions/103/check", "not json"), 400);
++    assertThat(read("ada", "/attempts/" + id).getContentAsString())
++        .doesNotContain("\"right\"", "explanation");
++  }
++
++  @Test
++  void g2_another_learners_attempt_looks_like_one_that_doesnt_exist() throws Exception {
++    long id = start("ada");
++    submit(id, answers(101, 1));
++    same(
++        send("ben", "/attempts/" + id + "/questions/101/check", "{\"choice\": 2}"),
++        send("ben", "/attempts/999999/questions/101/check", "{\"choice\": 2}"));
++  }
++
+   /** Runs all at the same moment. */
+   @SafeVarargs
+   private static <T> List<T> together(Callable<T>... jobs) throws Exception {

@@ -1,0 +1,9 @@
+{
+  "finished": "2026-12-28T08:44:16+00:00",
+  "agent": "2.1.358 (Claude Code)",
+  "model": "claude-haiku-5-5",
+  "start_commit": "8355230f22851b0024beac08b1f1abb531434abd",
+  "commit": "89780d7a92366b7c48c3c3e53fcb916c97bff8af",
+  "command": "python3 experiment/run.py --out results",
+  "rounds_at_most": 3
+}

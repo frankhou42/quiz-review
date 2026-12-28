@@ -1,0 +1,124 @@
+diff --git a/server/src/main/java/quiz/Api.java b/server/src/main/java/quiz/Api.java
+index 1d03ef5..4e48f36 100644
+--- a/server/src/main/java/quiz/Api.java
++++ b/server/src/main/java/quiz/Api.java
+@@ -3,6 +3,7 @@ package quiz;
+ import java.security.Principal;
+ import java.util.List;
+ import org.springframework.http.HttpStatus;
++import org.springframework.web.bind.annotation.DeleteMapping;
+ import org.springframework.web.bind.annotation.GetMapping;
+ import org.springframework.web.bind.annotation.PathVariable;
+ import org.springframework.web.bind.annotation.PostMapping;
+@@ -60,4 +61,10 @@ public class Api {
+   Views.Attempt retry(Principal who, @PathVariable long id) {
+     return attempts.retry(who.getName(), id);
+   }
++
++  @DeleteMapping("/attempts/{id}")
++  @ResponseStatus(HttpStatus.NO_CONTENT)
++  void delete(Principal who, @PathVariable long id) {
++    attempts.delete(who.getName(), id);
++  }
+ }
+diff --git a/server/src/main/java/quiz/Attempts.java b/server/src/main/java/quiz/Attempts.java
+index eb4b8cc..59471a1 100644
+--- a/server/src/main/java/quiz/Attempts.java
++++ b/server/src/main/java/quiz/Attempts.java
+@@ -149,6 +149,30 @@ public class Attempts {
+     return show(learner, next);
+   }
+ 
++  /**
++   * Removes the attempt, its answers, and every retry of it (and of those). The retries go first,
++   * because each one refers to the attempt before it.
++   */
++  @Transactional
++  public void delete(String learner, long id) {
++    find(learner, id, true);
++    List<Long> chain = new ArrayList<>();
++    for (long cur = id; ; ) {
++      chain.add(cur);
++      var next =
++          db.sql("SELECT id FROM attempt WHERE retry_of = ?").param(cur).query(Long.class).optional();
++      if (next.isEmpty()) {
++        break;
++      }
++      cur = next.get();
++    }
++    for (int i = chain.size() - 1; i >= 0; i--) {
++      long one = chain.get(i);
++      db.sql("DELETE FROM attempt_question WHERE attempt_id = ?").param(one).update();
++      db.sql("DELETE FROM attempt WHERE id = ?").param(one).update();
++    }
++  }
++
+   private static List<Asked> missed(List<Asked> asked) {
+     return asked.stream().filter(q -> q.chosen == null || q.chosen != q.right).toList();
+   }
+diff --git a/server/src/test/java/quiz/ApiTest.java b/server/src/test/java/quiz/ApiTest.java
+index bc90960..1b03991 100644
+--- a/server/src/test/java/quiz/ApiTest.java
++++ b/server/src/test/java/quiz/ApiTest.java
+@@ -3,6 +3,7 @@ package quiz;
+ import static org.assertj.core.api.Assertions.assertThat;
+ import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+ import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
++import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+ 
+@@ -369,6 +370,53 @@ class ApiTest {
+     problem(read("ada", path), 400);
+   }
+ 
++  // --- G. Deleting
++
++  private MockHttpServletResponse remove(String who, String path) throws Exception {
++    return web.perform(
++            delete("/api" + path)
++                .with(user(who))
++                .with(csrf()))
++        .andReturn()
++        .getResponse();
++  }
++
++  @Test
++  void g1_a_learner_deletes_an_attempt_and_its_answers() throws Exception {
++    long id = start("ada");
++    submit(id, answers(101, 2));
++    assertThat(remove("ada", "/attempts/" + id).getStatus()).isEqualTo(204);
++    problem(read("ada", "/attempts/" + id), 404);
++    assertThat(
++            db.sql("SELECT count(*) FROM attempt_question WHERE attempt_id = ?")
++                .param(id)
++                .query(Long.class)
++                .single())
++        .isZero();
++  }
++
++  @Test
++  void g2_another_learners_attempt_is_not_deleted() throws Exception {
++    long id = start("ada");
++    same(remove("ben", "/attempts/" + id), remove("ben", "/attempts/999999"));
++    assertThat(read("ada", "/attempts/" + id).getStatus()).isEqualTo(200);
++  }
++
++  @Test
++  void g3_deleting_an_attempt_deletes_all_its_retries() throws Exception {
++    long attemptsBefore = count("attempt");
++    long questionsBefore = count("attempt_question");
++    long first = start("ada");
++    submit(first, answers(101, 1));
++    long retry = body(send("ada", "/attempts/" + first + "/retry", "")).get("id").asLong();
++    submit(retry, answers(101, 2));
++    assertThat(remove("ada", "/attempts/" + first).getStatus()).isEqualTo(204);
++    problem(read("ada", "/attempts/" + first), 404);
++    problem(read("ada", "/attempts/" + retry), 404);
++    assertThat(count("attempt")).isEqualTo(attemptsBefore);
++    assertThat(count("attempt_question")).isEqualTo(questionsBefore);
++  }
++
+   @Test
+   void f1_unknown_addresses_and_methods_too() throws Exception {
+     problem(read("ada", "/nothing"), 404);

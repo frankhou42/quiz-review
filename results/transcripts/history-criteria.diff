@@ -1,0 +1,159 @@
+diff --git a/server/src/main/java/quiz/Api.java b/server/src/main/java/quiz/Api.java
+index 1d03ef5..85443d1 100644
+--- a/server/src/main/java/quiz/Api.java
++++ b/server/src/main/java/quiz/Api.java
+@@ -32,6 +32,11 @@ public class Api {
+     return attempts.quizzes();
+   }
+ 
++  @GetMapping("/attempts")
++  List<Views.AttemptLine> attempts(Principal who) {
++    return attempts.list(who.getName());
++  }
++
+   @PostMapping("/quizzes/{id}/attempts")
+   @ResponseStatus(HttpStatus.CREATED)
+   Views.Attempt start(Principal who, @PathVariable long id) {
+diff --git a/server/src/main/java/quiz/Attempts.java b/server/src/main/java/quiz/Attempts.java
+index eb4b8cc..2d447eb 100644
+--- a/server/src/main/java/quiz/Attempts.java
++++ b/server/src/main/java/quiz/Attempts.java
+@@ -36,6 +36,28 @@ public class Attempts {
+         .list();
+   }
+ 
++  private record Listed(long id, String title, Long retryOf, Integer score, int questions) {}
++
++  /** The learner's own attempts, newest first (G1). Only the learner's rows are read (E2). */
++  @Transactional(readOnly = true)
++  public List<Views.AttemptLine> list(String learner) {
++    return db.sql(
++            """
++            SELECT a.id, q.title, a.retry_of, a.score,
++                   (SELECT count(*) FROM attempt_question aq WHERE aq.attempt_id = a.id) AS questions
++            FROM attempt a JOIN quiz q ON q.id = a.quiz_id JOIN learner l ON l.id = a.learner_id
++            WHERE l.name = ? ORDER BY a.id DESC""")
++        .param(learner)
++        .query(Listed.class)
++        .list()
++        .stream()
++        .map(
++            a ->
++                new Views.AttemptLine(
++                    a.id, a.title, a.retryOf, a.score != null, a.score, a.questions))
++        .toList();
++  }
++
+   @Transactional
+   public Views.Attempt start(String learner, long quiz) {
+     if (db.sql("SELECT count(*) FROM quiz WHERE id = ?").param(quiz).query(Long.class).single()
+diff --git a/server/src/main/java/quiz/Views.java b/server/src/main/java/quiz/Views.java
+index adb4433..b249d6f 100644
+--- a/server/src/main/java/quiz/Views.java
++++ b/server/src/main/java/quiz/Views.java
+@@ -15,6 +15,10 @@ public interface Views {
+   record Attempt(
+       long id, String title, Long retryOf, boolean submitted, List<Question> questions) {}
+ 
++  /** One line of `GET /api/attempts`. `score` is null until the attempt is submitted. */
++  record AttemptLine(
++      long id, String title, Long retryOf, boolean submitted, Integer score, int questions) {}
++
+   record Result(long attemptId, int score, int questions) {}
+ 
+   /** `yours` is null for a skipped question. */
+diff --git a/server/src/test/java/quiz/ApiTest.java b/server/src/test/java/quiz/ApiTest.java
+index bc90960..06ee0f4 100644
+--- a/server/src/test/java/quiz/ApiTest.java
++++ b/server/src/test/java/quiz/ApiTest.java
+@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
+ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+ 
+ import java.util.ArrayList;
++import java.util.Comparator;
+ import java.util.HashSet;
+ import java.util.List;
+ import java.util.concurrent.Callable;
+@@ -286,6 +287,82 @@ class ApiTest {
+     }
+   }
+ 
++  // --- G. The list of attempts (the four bullets of the request; not yet numbered in ACCEPTANCE.md)
++
++  private JsonNode line(JsonNode list, long id) {
++    for (int i = 0; i < list.size(); i++) {
++      if (list.get(i).get("id").asLong() == id) {
++        return list.get(i);
++      }
++    }
++    throw new AssertionError("there is no line for attempt " + id);
++  }
++
++  @Test
++  void g1_only_my_attempts_newest_first() throws Exception {
++    long mine1 = start("ada");
++    long theirs = start("ben");
++    long mine2 = start("ada");
++    List<Long> ids = ids(body(read("ada", "/attempts")), "id");
++    List<Long> expected =
++        db.sql(
++                "SELECT a.id FROM attempt a JOIN learner l ON l.id = a.learner_id"
++                    + " WHERE l.name = ? ORDER BY a.id DESC")
++            .param("ada")
++            .query(Long.class)
++            .list();
++    assertThat(ids).isEqualTo(expected);
++    assertThat(ids).contains(mine1, mine2).doesNotContain(theirs);
++    assertThat(ids).isSortedAccordingTo(Comparator.reverseOrder());
++    List<Long> benIds = ids(body(read("ben", "/attempts")), "id");
++    assertThat(benIds).contains(theirs).doesNotContain(mine1, mine2);
++  }
++
++  @Test
++  void g2_score_is_null_until_submitted_and_questions_counts_the_attempt() throws Exception {
++    long id = start("ada");
++    JsonNode line = line(body(read("ada", "/attempts")), id);
++    assertThat(new HashSet<>(line.propertyNames()))
++        .isEqualTo(
++            new HashSet<>(
++                List.of("id", "title", "retryOf", "submitted", "score", "questions")));
++    assertThat(line.get("title").asString()).isEqualTo("Fractions and percentages");
++    assertThat(line.get("retryOf").isNull()).isTrue();
++    assertThat(line.get("submitted").asBoolean()).isFalse();
++    assertThat(line.get("score").isNull()).isTrue();
++    assertThat(line.get("questions").asInt()).isEqualTo(5);
++
++    submit(id, answers(101, 2, 102, 1, 103, 2, 104, 2, 105, 2)); // 102 is wrong
++    line = line(body(read("ada", "/attempts")), id);
++    assertThat(line.get("submitted").asBoolean()).isTrue();
++    assertThat(line.get("score").asInt()).isEqualTo(4);
++    assertThat(line.get("questions").asInt()).isEqualTo(5);
++
++    long retry = body(send("ada", "/attempts/" + id + "/retry", "")).get("id").asLong();
++    line = line(body(read("ada", "/attempts")), retry);
++    assertThat(line.get("retryOf").asLong()).isEqualTo(id);
++    assertThat(line.get("submitted").asBoolean()).isFalse();
++    assertThat(line.get("score").isNull()).isTrue();
++    assertThat(line.get("questions").asInt()).isEqualTo(1);
++  }
++
++  @Test
++  void g3_a_learner_without_attempts_gets_an_empty_list() throws Exception {
++    db.sql("INSERT INTO learner (name, password) VALUES ('cy', 'unused')").update();
++    try {
++      var r = read("cy", "/attempts");
++      assertThat(r.getStatus()).isEqualTo(200);
++      assertThat(r.getContentAsString()).isEqualTo("[]");
++    } finally {
++      db.sql("DELETE FROM learner WHERE name = 'cy'").update();
++    }
++  }
++
++  @Test
++  void g4_without_a_sign_in_the_list_is_401() throws Exception {
++    problem(web.perform(get("/api/attempts")).andReturn().getResponse(), 401);
++  }
++
+   // --- E. Access
+ 
+   @Test

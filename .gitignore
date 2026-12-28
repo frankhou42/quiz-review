@@ -7,3 +7,4 @@ test-results/
 playwright-report/
 server/src/main/resources/static/
 *.log
+__pycache__/
