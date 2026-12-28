@@ -11,3 +11,4 @@ These are here from the first change on. Rules that were added because of a mist
 - React with TypeScript in strict mode. No UI or state library.
 - Don't add a dependency without a reason in the pull request.
 - If something goes wrong (a failed test, a review finding, a wrong assumption), add it to `AGENT_LOG.md`: what, how it was caught, the fix, and the rule that would have prevented it.
+- Errors are handled in one place for the whole application, and the tests also call addresses that don't exist. (Log 1)

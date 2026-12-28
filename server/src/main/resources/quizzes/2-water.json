@@ -1,0 +1,10 @@
+{"id": 2, "title": "The water cycle", "questions": [
+  {"text": "What drives evaporation from the oceans?", "choices": ["Energy from the sun", "The moon", "Ocean currents", "Wind farms"], "right": 1,
+   "explanation": "Sunlight warms the surface, and some water molecules get enough energy to leave the liquid."},
+  {"text": "What are clouds made of?", "choices": ["Water vapour", "Smoke", "Tiny drops of water or ice crystals", "Compressed air"], "right": 3,
+   "explanation": "Water vapour can't be seen. A cloud is visible because the vapour has condensed into drops or frozen into crystals."},
+  {"text": "Where is most of the fresh water on Earth?", "choices": ["In lakes", "In rivers", "In glaciers and ice sheets", "In the air"], "right": 3,
+   "explanation": "Roughly two thirds of all fresh water is frozen. Lakes and rivers hold well under 1%."},
+  {"text": "What is transpiration?", "choices": ["Rain that never reaches the ground", "Water that leaves plants through their leaves", "Ice that turns straight into vapour", "Water that seeps into the soil"], "right": 2,
+   "explanation": "Plants take up water with their roots and give off most of it through small openings in the leaves. Ice turning straight into vapour is called sublimation."}
+]}
