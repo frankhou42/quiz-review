@@ -1,0 +1,49 @@
+:root {
+  color-scheme: light dark;
+  --back: light-dark(#f6f5f1, #16181d);
+  --card: light-dark(#ffffff, #20242c);
+  --ink: light-dark(#1d2129, #eceef2);
+  --quiet: light-dark(#555d69, #a9b1bd);
+  --line: light-dark(#8a919c, #6b7482);
+  --accent: light-dark(#5b2a86, #d3b3f2);
+  --on-accent: light-dark(#ffffff, #221033);
+  --right: light-dark(#17653a, #8fd9ab);
+  --wrong: light-dark(#a02a1e, #f5b0a7);
+  font: 1rem/1.5 system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--back);
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 720px; margin: 0 auto; padding: 24px 16px 64px; overflow-wrap: anywhere; }
+h1 { font-size: 1.5rem; margin: 0 0 16px; }
+h1:focus { outline: none; }
+h2 { font-size: 1.1rem; margin: 0 0 12px; }
+ul.plain { list-style: none; padding: 0; margin: 0 0 24px; display: grid; gap: 12px; }
+ul.plain button { width: 100%; text-align: left; padding: 16px; }
+ul.plain span { color: var(--quiet); display: block; }
+button, input:not([type='radio']) {
+  font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line);
+  border-radius: 8px; padding: 8px 16px; min-height: 44px;
+}
+button { cursor: pointer; }
+button.main { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+button.small { min-height: 32px; padding: 2px 10px; margin-top: 8px; }
+button:disabled { opacity: 0.6; cursor: default; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+form > label { display: block; margin: 0 0 16px; }
+form > label input { display: block; width: 100%; max-width: 320px; }
+fieldset, article {
+  background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 0 0 16px;
+  min-width: 0;
+}
+legend { font-weight: 600; float: left; width: 100%; margin-bottom: 8px; }
+.choice { clear: both; display: flex; gap: 12px; align-items: center; min-height: 44px; cursor: pointer; }
+.choice input { width: 20px; height: 20px; flex: none; accent-color: var(--accent); }
+dl { margin: 0; }
+dt { color: var(--quiet); font-size: 0.875rem; }
+dd { margin: 0 0 12px; }
+dd.right { color: var(--right); font-weight: 600; }
+dd.wrong { color: var(--wrong); font-weight: 600; }
+[role='alert'] { border: 2px solid var(--wrong); border-radius: 8px; padding: 8px 12px; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; }
