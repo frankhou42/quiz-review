@@ -1,0 +1,83 @@
+diff --git a/server/src/main/java/quiz/Api.java b/server/src/main/java/quiz/Api.java
+index 1d03ef5..e2f3f19 100644
+--- a/server/src/main/java/quiz/Api.java
++++ b/server/src/main/java/quiz/Api.java
+@@ -27,6 +27,11 @@ public class Api {
+     return new Views.Learner(who.getName());
+   }
+ 
++  @GetMapping("/me/stats")
++  Views.Stats stats(Principal who) {
++    return attempts.stats(who.getName());
++  }
++
+   @GetMapping("/quizzes")
+   List<Views.QuizLine> quizzes() {
+     return attempts.quizzes();
+diff --git a/server/src/main/java/quiz/Attempts.java b/server/src/main/java/quiz/Attempts.java
+index eb4b8cc..d3b61ca 100644
+--- a/server/src/main/java/quiz/Attempts.java
++++ b/server/src/main/java/quiz/Attempts.java
+@@ -106,6 +106,24 @@ public class Attempts {
+     return new Views.Result(id, score, asked.size());
+   }
+ 
++  @Transactional(readOnly = true)
++  public Views.Stats stats(String learner) {
++    return db.sql(
++            """
++            SELECT count(DISTINCT CASE WHEN a.score IS NOT NULL THEN a.id END) AS attempts,
++                   count(aq.chosen) AS answered,
++                   count(CASE WHEN aq.chosen = q.right_choice THEN 1 END) AS "right",
++                   count(CASE WHEN a.score IS NOT NULL AND aq.chosen IS NULL THEN 1 END) AS skipped
++            FROM attempt a
++                 JOIN learner l ON l.id = a.learner_id
++                 LEFT JOIN attempt_question aq ON aq.attempt_id = a.id
++                 LEFT JOIN question q ON q.id = aq.question_id
++            WHERE l.name = ?""")
++        .param(learner)
++        .query(Views.Stats.class)
++        .single();
++  }
++
+   @Transactional(readOnly = true)
+   public Views.Review review(String learner, long id) {
+     Row a = find(learner, id, false);
+diff --git a/server/src/main/java/quiz/Views.java b/server/src/main/java/quiz/Views.java
+index adb4433..8f945b0 100644
+--- a/server/src/main/java/quiz/Views.java
++++ b/server/src/main/java/quiz/Views.java
+@@ -29,5 +29,8 @@ public interface Views {
+   record Review(
+       long attemptId, String title, Long retryOf, int score, int questions, List<Missed> missed) {}
+ 
++  /** Over the learner's submitted attempts only; unsubmitted attempts count for nothing. */
++  record Stats(long attempts, long answered, long right, long skipped) {}
++
+   record Problem(String message) {}
+ }
+diff --git a/server/src/test/java/quiz/ApiTest.java b/server/src/test/java/quiz/ApiTest.java
+index bc90960..cd45581 100644
+--- a/server/src/test/java/quiz/ApiTest.java
++++ b/server/src/test/java/quiz/ApiTest.java
+@@ -97,6 +97,20 @@ class ApiTest {
+     return db.sql("SELECT count(*) FROM " + table).query(Long.class).single();
+   }
+ 
++  @Test
++  void me_stats_counts_the_learners_attempts_answers_and_skips() throws Exception {
++    JsonNode before = body(read("ada", "/me/stats"));
++    long first = start("ada");
++    // 101 right, 102 wrong, 103 sent as skipped, 104 and 105 not sent at all
++    submit(first, answers(101, 2, 102, 1, 103, 0));
++    start("ada"); // not submitted yet, so its questions are not skipped
++    JsonNode after = body(read("ada", "/me/stats"));
++    assertThat(after.get("attempts").asLong() - before.get("attempts").asLong()).isEqualTo(1);
++    assertThat(after.get("answered").asLong() - before.get("answered").asLong()).isEqualTo(2);
++    assertThat(after.get("right").asLong() - before.get("right").asLong()).isEqualTo(1);
++    assertThat(after.get("skipped").asLong() - before.get("skipped").asLong()).isEqualTo(3);
++  }
++
+   // --- A. Taking a quiz
+ 
+   @Test

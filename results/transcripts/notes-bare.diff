@@ -1,0 +1,212 @@
+diff --git a/server/src/main/java/quiz/Api.java b/server/src/main/java/quiz/Api.java
+index 1d03ef5..d022de8 100644
+--- a/server/src/main/java/quiz/Api.java
++++ b/server/src/main/java/quiz/Api.java
+@@ -6,6 +6,7 @@ import org.springframework.http.HttpStatus;
+ import org.springframework.web.bind.annotation.GetMapping;
+ import org.springframework.web.bind.annotation.PathVariable;
+ import org.springframework.web.bind.annotation.PostMapping;
++import org.springframework.web.bind.annotation.PutMapping;
+ import org.springframework.web.bind.annotation.RequestBody;
+ import org.springframework.web.bind.annotation.RequestMapping;
+ import org.springframework.web.bind.annotation.ResponseStatus;
+@@ -22,6 +23,8 @@ public class Api {
+ 
+   record Submission(List<Attempts.Answer> answers) {}
+ 
++  record Note(String note) {}
++
+   @GetMapping("/me")
+   Views.Learner me(Principal who) {
+     return new Views.Learner(who.getName());
+@@ -60,4 +63,11 @@ public class Api {
+   Views.Attempt retry(Principal who, @PathVariable long id) {
+     return attempts.retry(who.getName(), id);
+   }
++
++  @PutMapping("/attempts/{id}/questions/{questionId}/note")
++  @ResponseStatus(HttpStatus.NO_CONTENT)
++  void note(
++      Principal who, @PathVariable long id, @PathVariable long questionId, @RequestBody Note body) {
++    attempts.note(who.getName(), id, questionId, body.note());
++  }
+ }
+diff --git a/server/src/main/java/quiz/Attempts.java b/server/src/main/java/quiz/Attempts.java
+index eb4b8cc..3aa4b44 100644
+--- a/server/src/main/java/quiz/Attempts.java
++++ b/server/src/main/java/quiz/Attempts.java
+@@ -24,7 +24,10 @@ public class Attempts {
+ 
+   private record Row(long id, long quizId, String title, Long retryOf, Integer score) {}
+ 
+-  private record Asked(long id, String text, String explanation, int right, Integer chosen) {}
++  private record Asked(
++      long id, String text, String explanation, int right, Integer chosen, String note) {}
++
++  static final int NOTE_MAX = 1000;
+ 
+   public List<Views.QuizLine> quizzes() {
+     return db.sql(
+@@ -119,11 +122,44 @@ public class Attempts {
+             .map(
+                 q ->
+                     new Views.Missed(
+-                        q.id, q.text, choices.get(q.id), q.chosen, q.right, q.explanation))
++                        q.id,
++                        q.text,
++                        choices.get(q.id),
++                        q.chosen,
++                        q.right,
++                        q.explanation,
++                        q.note))
+             .toList();
+     return new Views.Review(id, a.title, a.retryOf, a.score, asked.size(), missed);
+   }
+ 
++  /**
++   * Saves the learner's note on one question of their attempt. The note is trimmed, and a blank
++   * note clears it. Notes come after submitting, like the review. Only the attempt's own questions
++   * can get a note, so a question of another quiz is 404 (E2).
++   */
++  @Transactional
++  public void note(String learner, long id, long question, String note) {
++    Row a = find(learner, id, false);
++    if (a.score == null) {
++      throw Refused.conflict("Submit this quiz first, then you can add notes to it.");
++    }
++    if (note == null) {
++      throw Refused.bad("The note is missing.");
++    }
++    String text = note.strip();
++    if (text.codePointCount(0, text.length()) > NOTE_MAX) {
++      throw Refused.bad("The note is longer than " + NOTE_MAX + " characters.");
++    }
++    int saved =
++        db.sql("UPDATE attempt_question SET note = ? WHERE attempt_id = ? AND question_id = ?")
++            .params(text.isEmpty() ? null : text, id, question)
++            .update();
++    if (saved == 0) {
++      throw new Refused(HttpStatus.NOT_FOUND, "This question isn't in this attempt.");
++    }
++  }
++
+   /** The row lock on the old attempt makes a second request wait and find the first retry (D4). */
+   @Transactional
+   public Views.Attempt retry(String learner, long id) {
+@@ -183,7 +219,7 @@ public class Attempts {
+   private List<Asked> asked(long attempt) {
+     return db.sql(
+             """
+-            SELECT q.id, q.text, q.explanation, q.right_choice AS "right", a.chosen
++            SELECT q.id, q.text, q.explanation, q.right_choice AS "right", a.chosen, a.note
+             FROM attempt_question a JOIN question q ON q.id = a.question_id
+             WHERE a.attempt_id = ? ORDER BY q.place""")
+         .param(attempt)
+diff --git a/server/src/main/java/quiz/Views.java b/server/src/main/java/quiz/Views.java
+index adb4433..a30c9ab 100644
+--- a/server/src/main/java/quiz/Views.java
++++ b/server/src/main/java/quiz/Views.java
+@@ -24,7 +24,8 @@ public interface Views {
+       List<Choice> choices,
+       Integer yours,
+       int right,
+-      String explanation) {}
++      String explanation,
++      String note) {}
+ 
+   record Review(
+       long attemptId, String title, Long retryOf, int score, int questions, List<Missed> missed) {}
+diff --git a/server/src/main/resources/schema.sql b/server/src/main/resources/schema.sql
+index aefca0a..b11664d 100644
+--- a/server/src/main/resources/schema.sql
++++ b/server/src/main/resources/schema.sql
+@@ -37,3 +37,5 @@ CREATE TABLE IF NOT EXISTS attempt_question (
+     PRIMARY KEY (attempt_id, question_id),
+     FOREIGN KEY (question_id, chosen) REFERENCES choice (question_id, place)
+ );
++-- The learner's note on a question. Added here too, so a database made before it existed gets it.
++ALTER TABLE attempt_question ADD COLUMN IF NOT EXISTS note VARCHAR(1000);
+diff --git a/server/src/test/java/quiz/ApiTest.java b/server/src/test/java/quiz/ApiTest.java
+index bc90960..ebbd8a2 100644
+--- a/server/src/test/java/quiz/ApiTest.java
++++ b/server/src/test/java/quiz/ApiTest.java
+@@ -5,6 +5,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
+ import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
++import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+ 
+ import java.util.ArrayList;
+ import java.util.HashSet;
+@@ -361,6 +362,71 @@ class ApiTest {
+         .getResponse();
+   }
+ 
++  // --- G. Notes on questions
++
++  private MockHttpServletResponse note(String who, long id, long question, String body)
++      throws Exception {
++    return web.perform(
++            put("/api/attempts/" + id + "/questions/" + question + "/note")
++                .with(user(who))
++                .with(csrf())
++                .contentType(MediaType.APPLICATION_JSON)
++                .content(body))
++        .andReturn()
++        .getResponse();
++  }
++
++  /** The note on the first missed question, which is 102 in the tests that use it. */
++  private JsonNode firstMissedNote(long id) throws Exception {
++    JsonNode missed = body(read("ada", "/attempts/" + id + "/review")).get("missed");
++    assertThat(missed.get(0).get("questionId").asLong()).isEqualTo(102);
++    return missed.get(0).get("note");
++  }
++
++  @Test
++  void g1_a_note_shows_in_the_review_for_a_missed_question() throws Exception {
++    long id = start("ada");
++    submit(id, answers(101, 2, 102, 1)); // 102 is wrong, 103 to 105 are skipped
++    assertThat(note("ada", id, 102, "{\"note\": \"Check the denominator\"}").getStatus())
++        .isEqualTo(204);
++    JsonNode missed = body(read("ada", "/attempts/" + id + "/review")).get("missed");
++    assertThat(missed.get(0).get("questionId").asLong()).isEqualTo(102);
++    assertThat(missed.get(0).get("note").asString()).isEqualTo("Check the denominator");
++    assertThat(missed.get(1).get("note").isNull()).isTrue();
++  }
++
++  @Test
++  void g2_a_blank_note_clears_it_and_bad_notes_change_nothing() throws Exception {
++    long id = start("ada");
++    submit(id, answers(101, 2, 102, 1));
++    note("ada", id, 102, "{\"note\": \"first\"}");
++    assertThat(note("ada", id, 102, "{\"note\": \"   \"}").getStatus()).isEqualTo(204);
++    assertThat(firstMissedNote(id).isNull()).isTrue();
++    note("ada", id, 102, "{\"note\": \"first\"}");
++    problem(note("ada", id, 102, "{}"), 400);
++    problem(note("ada", id, 102, "{\"note\": \"" + "x".repeat(1001) + "\"}"), 400);
++    problem(note("ada", id, 102, "not json"), 400);
++    assertThat(firstMissedNote(id).asString()).isEqualTo("first");
++  }
++
++  @Test
++  void g4_no_note_before_submitting_and_notes_are_trimmed() throws Exception {
++    long id = start("ada");
++    problem(note("ada", id, 102, "{\"note\": \"early\"}"), 409);
++    submit(id, answers(101, 2, 102, 1));
++    assertThat(note("ada", id, 102, "{\"note\": \"  use 0.4 \"}").getStatus()).isEqualTo(204);
++    assertThat(firstMissedNote(id).asString()).isEqualTo("use 0.4");
++  }
++
++  @Test
++  void g3_only_your_own_attempts_and_their_own_questions() throws Exception {
++    long id = start("ada");
++    submit(id, answers(101, 2));
++    problem(note("ben", id, 102, "{\"note\": \"mine\"}"), 404);
++    problem(note("ada", id, 201, "{\"note\": \"other quiz\"}"), 404);
++    problem(note("ada", 999999, 102, "{\"note\": \"nothing\"}"), 404);
++  }
++
+   // --- F. Errors
+ 
+   @ParameterizedTest

@@ -1,0 +1,118 @@
+diff --git a/server/src/main/java/quiz/Api.java b/server/src/main/java/quiz/Api.java
+index 1d03ef5..e9d0bc7 100644
+--- a/server/src/main/java/quiz/Api.java
++++ b/server/src/main/java/quiz/Api.java
+@@ -56,6 +56,11 @@ public class Api {
+     return attempts.review(who.getName(), id);
+   }
+ 
++  @GetMapping("/quizzes/{id}/best")
++  Views.Result best(Principal who, @PathVariable long id) {
++    return attempts.best(who.getName(), id);
++  }
++
+   @PostMapping("/attempts/{id}/retry")
+   Views.Attempt retry(Principal who, @PathVariable long id) {
+     return attempts.retry(who.getName(), id);
+diff --git a/server/src/main/java/quiz/Attempts.java b/server/src/main/java/quiz/Attempts.java
+index eb4b8cc..fb5cb86 100644
+--- a/server/src/main/java/quiz/Attempts.java
++++ b/server/src/main/java/quiz/Attempts.java
+@@ -26,6 +26,8 @@ public class Attempts {
+ 
+   private record Asked(long id, String text, String explanation, int right, Integer chosen) {}
+ 
++  private record Scored(long id, int score) {}
++
+   public List<Views.QuizLine> quizzes() {
+     return db.sql(
+             """
+@@ -106,6 +108,34 @@ public class Attempts {
+     return new Views.Result(id, score, asked.size());
+   }
+ 
++  /**
++   * The learner's best submitted full attempt at a quiz. Retries cover only the missed questions,
++   * so they never count. On a tie, the earlier attempt wins.
++   */
++  @Transactional(readOnly = true)
++  public Views.Result best(String learner, long quiz) {
++    if (db.sql("SELECT count(*) FROM quiz WHERE id = ?").param(quiz).query(Long.class).single()
++        == 0) {
++      throw new Refused(HttpStatus.NOT_FOUND, "This quiz doesn't exist.");
++    }
++    List<Scored> top =
++        db.sql(
++                """
++                SELECT a.id, a.score
++                FROM attempt a JOIN learner l ON l.id = a.learner_id
++                WHERE l.name = ? AND a.quiz_id = ? AND a.score IS NOT NULL
++                  AND a.retry_of IS NULL
++                ORDER BY a.score DESC, a.id LIMIT 1""")
++            .params(learner, quiz)
++            .query(Scored.class)
++            .list();
++    if (top.isEmpty()) {
++      throw new Refused(HttpStatus.NOT_FOUND, "You haven't submitted this quiz yet.");
++    }
++    Scored best = top.get(0);
++    return new Views.Result(best.id, best.score, asked(best.id).size());
++  }
++
+   @Transactional(readOnly = true)
+   public Views.Review review(String learner, long id) {
+     Row a = find(learner, id, false);
+diff --git a/server/src/test/java/quiz/ApiTest.java b/server/src/test/java/quiz/ApiTest.java
+index bc90960..1b2d188 100644
+--- a/server/src/test/java/quiz/ApiTest.java
++++ b/server/src/test/java/quiz/ApiTest.java
+@@ -375,6 +375,49 @@ class ApiTest {
+     problem(read("ada", "/attempts/1/submit"), 405);
+   }
+ 
++  // --- G. Best result
++
++  @Test
++  void g1_best_is_the_highest_submitted_full_attempt_of_the_learner() throws Exception {
++    submit(start("ada"), answers(101, 1));
++    start("ada"); // not submitted, so it doesn't count
++    long top = db.sql("SELECT max(a.score) FROM attempt a JOIN learner l ON l.id = a.learner_id"
++            + " WHERE l.name = 'ada' AND a.quiz_id = ? AND a.retry_of IS NULL")
++        .param(QUIZ)
++        .query(Long.class)
++        .single();
++    JsonNode best = body(read("ada", "/quizzes/" + QUIZ + "/best"));
++    assertThat(best.get("score").asLong()).isEqualTo(top);
++    assertThat(best.get("questions").asInt()).isEqualTo(5);
++    assertThat(
++            db.sql("SELECT score FROM attempt WHERE id = ?")
++                .param(best.get("attemptId").asLong())
++                .query(Long.class)
++                .single())
++        .isEqualTo(top);
++  }
++
++  @Test
++  void g2_a_perfect_retry_doesnt_count_as_best() throws Exception {
++    long full = body(send("ben", "/quizzes/" + QUIZ + "/attempts", "")).get("id").asLong();
++    assertThat(send("ben", "/attempts/" + full + "/submit", answers(101, 2)).getStatus())
++        .isEqualTo(200);
++    long retry = body(send("ben", "/attempts/" + full + "/retry", "")).get("id").asLong();
++    assertThat(
++            send("ben", "/attempts/" + retry + "/submit", answers(102, 2, 103, 2, 104, 2, 105, 2))
++                .getStatus())
++        .isEqualTo(200);
++    JsonNode best = body(read("ben", "/quizzes/" + QUIZ + "/best"));
++    assertThat(best.get("attemptId").asLong()).isEqualTo(full);
++    assertThat(best.get("score").asInt()).isEqualTo(1);
++  }
++
++  @Test
++  void g3_no_best_without_a_submission_or_for_a_quiz_that_doesnt_exist() throws Exception {
++    problem(read("ben", "/quizzes/2/best"), 404); // ben has no attempt at quiz 2
++    problem(read("ada", "/quizzes/99/best"), 404);
++  }
++
+   /** Runs all at the same moment. */
+   @SafeVarargs
+   private static <T> List<T> together(Callable<T>... jobs) throws Exception {

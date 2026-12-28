@@ -1,0 +1,161 @@
+diff --git a/AGENT_LOG.md b/AGENT_LOG.md
+new file mode 100644
+index 0000000..48e0ad3
+--- /dev/null
++++ b/AGENT_LOG.md
+@@ -0,0 +1,8 @@
++# Agent log
++
++## Log 2: a wrong expected value in a new test
++
++- **What:** `s3_only_the_learners_own_attempts_count` expected ben's skipped count to grow by 0. Ben answered one of five questions, so four are skipped and the count should grow by 4.
++- **How it was caught:** `make test` failed on that assertion. The server response was correct.
++- **Fix:** the expected value is now `+ 4`.
++- **Rule that would have prevented it:** work out the expected numbers from the answers sent (questions minus answered), and check them against the data before writing the assertion.
+diff --git a/server/src/main/java/quiz/Api.java b/server/src/main/java/quiz/Api.java
+index 1d03ef5..e2f3f19 100644
+--- a/server/src/main/java/quiz/Api.java
++++ b/server/src/main/java/quiz/Api.java
+@@ -27,6 +27,11 @@ public class Api {
+     return new Views.Learner(who.getName());
+   }
+ 
++  @GetMapping("/me/stats")
++  Views.Stats stats(Principal who) {
++    return attempts.stats(who.getName());
++  }
++
+   @GetMapping("/quizzes")
+   List<Views.QuizLine> quizzes() {
+     return attempts.quizzes();
+diff --git a/server/src/main/java/quiz/Attempts.java b/server/src/main/java/quiz/Attempts.java
+index eb4b8cc..4a6c233 100644
+--- a/server/src/main/java/quiz/Attempts.java
++++ b/server/src/main/java/quiz/Attempts.java
+@@ -106,6 +106,25 @@ public class Attempts {
+     return new Views.Result(id, score, asked.size());
+   }
+ 
++  /** Only submitted attempts, retries included, and only this learner's (S1, S2, S3). */
++  @Transactional(readOnly = true)
++  public Views.Stats stats(String learner) {
++    return db.sql(
++            """
++            SELECT count(DISTINCT a.id) AS "attempts",
++                   count(aq.chosen) AS "answered",
++                   count(CASE WHEN aq.chosen = q.right_choice THEN 1 END) AS "right",
++                   count(aq.question_id) - count(aq.chosen) AS "skipped"
++            FROM attempt a
++            JOIN learner l ON l.id = a.learner_id
++            LEFT JOIN attempt_question aq ON aq.attempt_id = a.id
++            LEFT JOIN question q ON q.id = aq.question_id
++            WHERE l.name = ? AND a.score IS NOT NULL""")
++        .param(learner)
++        .query(Views.Stats.class)
++        .single();
++  }
++
+   @Transactional(readOnly = true)
+   public Views.Review review(String learner, long id) {
+     Row a = find(learner, id, false);
+diff --git a/server/src/main/java/quiz/Views.java b/server/src/main/java/quiz/Views.java
+index adb4433..ab7a802 100644
+--- a/server/src/main/java/quiz/Views.java
++++ b/server/src/main/java/quiz/Views.java
+@@ -17,6 +17,9 @@ public interface Views {
+ 
+   record Result(long attemptId, int score, int questions) {}
+ 
++  /** Over the learner's submitted attempts, retries included. */
++  record Stats(long attempts, long answered, long right, long skipped) {}
++
+   /** `yours` is null for a skipped question. */
+   record Missed(
+       long questionId,
+diff --git a/server/src/test/java/quiz/ApiTest.java b/server/src/test/java/quiz/ApiTest.java
+index bc90960..5c2db33 100644
+--- a/server/src/test/java/quiz/ApiTest.java
++++ b/server/src/test/java/quiz/ApiTest.java
+@@ -291,7 +291,8 @@ class ApiTest {
+   @Test
+   void e1_nothing_without_a_sign_in() throws Exception {
+     long id = start("ada");
+-    for (String path : List.of("/me", "/quizzes", "/attempts/" + id, "/attempts/" + id + "/review", "/x")) {
++    for (String path :
++        List.of("/me", "/me/stats", "/quizzes", "/attempts/" + id, "/attempts/" + id + "/review", "/x")) {
+       problem(web.perform(get("/api" + path)).andReturn().getResponse(), 401);
+     }
+     for (String path : List.of("/quizzes/1/attempts", "/attempts/" + id + "/submit")) {
+@@ -361,6 +362,72 @@ class ApiTest {
+         .getResponse();
+   }
+ 
++  // --- S. My stats (the request that added /api/me/stats; not yet in ACCEPTANCE.md)
++
++  /** attempts, answered, right, skipped, in this order. */
++  private List<Long> stats(String who) throws Exception {
++    var r = read(who, "/me/stats");
++    assertThat(r.getStatus()).isEqualTo(200);
++    JsonNode s = body(r);
++    assertThat(s.size()).isEqualTo(4);
++    return List.of(
++        s.get("attempts").asLong(),
++        s.get("answered").asLong(),
++        s.get("right").asLong(),
++        s.get("skipped").asLong());
++  }
++
++  @Test
++  void s1_only_submitted_attempts_count_and_retries_too() throws Exception {
++    // ben has no attempts: the other tests only let him be refused (E2), and s3 cleans up.
++    assertThat(stats("ben")).containsExactly(0L, 0L, 0L, 0L);
++    List<Long> before = stats("ada");
++    long id = start("ada");
++    assertThat(stats("ada")).isEqualTo(before);
++    submit(id, answers(101, 2, 102, 1));
++    assertThat(stats("ada").get(0)).isEqualTo(before.get(0) + 1);
++    long retry = body(send("ada", "/attempts/" + id + "/retry", "")).get("id").asLong();
++    assertThat(stats("ada").get(0)).isEqualTo(before.get(0) + 1);
++    submit(retry, answers(102, 2));
++    assertThat(stats("ada").get(0)).isEqualTo(before.get(0) + 2);
++  }
++
++  @Test
++  void s2_answered_right_and_skipped_count_the_questions_of_submitted_attempts() throws Exception {
++    List<Long> before = stats("ada");
++    long id = start("ada");
++    submit(id, answers(101, 2, 102, 1, 103, 0)); // 104 and 105 are not sent at all
++    assertThat(stats("ada"))
++        .containsExactly(
++            before.get(0) + 1, before.get(1) + 2, before.get(2) + 1, before.get(3) + 3);
++    start("ada"); // not submitted: its questions have no answer yet and aren't counted
++    assertThat(stats("ada"))
++        .containsExactly(
++            before.get(0) + 1, before.get(1) + 2, before.get(2) + 1, before.get(3) + 3);
++  }
++
++  @Test
++  void s3_only_the_learners_own_attempts_count() throws Exception {
++    List<Long> ada = stats("ada");
++    List<Long> ben = stats("ben");
++    try {
++      long theirs = body(send("ben", "/quizzes/" + QUIZ + "/attempts", "")).get("id").asLong();
++      assertThat(send("ben", "/attempts/" + theirs + "/submit", answers(101, 2)).getStatus())
++          .isEqualTo(200);
++      assertThat(stats("ada")).isEqualTo(ada);
++      assertThat(stats("ben"))
++          .containsExactly(ben.get(0) + 1, ben.get(1) + 1, ben.get(2) + 1, ben.get(3) + 4);
++    } finally {
++      db.sql(
++              "DELETE FROM attempt_question WHERE attempt_id IN (SELECT a.id FROM attempt a"
++                  + " JOIN learner l ON l.id = a.learner_id WHERE l.name = 'ben')")
++          .update();
++      db.sql(
++              "DELETE FROM attempt WHERE learner_id = (SELECT id FROM learner WHERE name = 'ben')")
++          .update();
++    }
++  }
++
+   // --- F. Errors
+ 
+   @ParameterizedTest

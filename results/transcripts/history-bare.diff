@@ -1,0 +1,116 @@
+diff --git a/server/src/main/java/quiz/Api.java b/server/src/main/java/quiz/Api.java
+index 1d03ef5..85443d1 100644
+--- a/server/src/main/java/quiz/Api.java
++++ b/server/src/main/java/quiz/Api.java
+@@ -32,6 +32,11 @@ public class Api {
+     return attempts.quizzes();
+   }
+ 
++  @GetMapping("/attempts")
++  List<Views.AttemptLine> attempts(Principal who) {
++    return attempts.list(who.getName());
++  }
++
+   @PostMapping("/quizzes/{id}/attempts")
+   @ResponseStatus(HttpStatus.CREATED)
+   Views.Attempt start(Principal who, @PathVariable long id) {
+diff --git a/server/src/main/java/quiz/Attempts.java b/server/src/main/java/quiz/Attempts.java
+index eb4b8cc..b77975d 100644
+--- a/server/src/main/java/quiz/Attempts.java
++++ b/server/src/main/java/quiz/Attempts.java
+@@ -36,6 +36,30 @@ public class Attempts {
+         .list();
+   }
+ 
++  /** Only this learner's attempts, newest first. */
++  @Transactional(readOnly = true)
++  public List<Views.AttemptLine> list(String learner) {
++    return db.sql(
++            """
++            SELECT a.id, q.title, a.retry_of, a.score, count(aq.question_id) AS questions
++            FROM attempt a JOIN quiz q ON q.id = a.quiz_id JOIN learner l ON l.id = a.learner_id
++            LEFT JOIN attempt_question aq ON aq.attempt_id = a.id
++            WHERE l.name = ?
++            GROUP BY a.id, q.title, a.retry_of, a.score
++            ORDER BY a.id DESC""")
++        .param(learner)
++        .query(
++            (r, n) ->
++                new Views.AttemptLine(
++                    r.getLong(1),
++                    r.getString(2),
++                    r.getObject(3) == null ? null : r.getLong(3),
++                    r.getObject(4) != null,
++                    r.getObject(4) == null ? null : r.getInt(4),
++                    r.getInt(5)))
++        .list();
++  }
++
+   @Transactional
+   public Views.Attempt start(String learner, long quiz) {
+     if (db.sql("SELECT count(*) FROM quiz WHERE id = ?").param(quiz).query(Long.class).single()
+diff --git a/server/src/main/java/quiz/Views.java b/server/src/main/java/quiz/Views.java
+index adb4433..ab2efc3 100644
+--- a/server/src/main/java/quiz/Views.java
++++ b/server/src/main/java/quiz/Views.java
+@@ -15,6 +15,10 @@ public interface Views {
+   record Attempt(
+       long id, String title, Long retryOf, boolean submitted, List<Question> questions) {}
+ 
++  /** One line of the learner's attempts. `score` is null until the attempt is submitted. */
++  record AttemptLine(
++      long id, String title, Long retryOf, boolean submitted, Integer score, int questions) {}
++
+   record Result(long attemptId, int score, int questions) {}
+ 
+   /** `yours` is null for a skipped question. */
+diff --git a/server/src/test/java/quiz/ApiTest.java b/server/src/test/java/quiz/ApiTest.java
+index bc90960..dc319af 100644
+--- a/server/src/test/java/quiz/ApiTest.java
++++ b/server/src/test/java/quiz/ApiTest.java
+@@ -361,6 +361,45 @@ class ApiTest {
+         .getResponse();
+   }
+ 
++  // --- G. Your attempts
++
++  @Test
++  void g1_the_list_has_only_my_attempts_with_their_state() throws Exception {
++    long done = start("ada");
++    submit(done, answers(101, 2));
++    long open = start("ada");
++    long other = start("ben");
++    long retry = body(send("ada", "/attempts/" + done + "/retry", "")).get("id").asLong();
++    JsonNode list = body(read("ada", "/attempts"));
++    // The database is shared by all tests, so compare with what belongs to ada.
++    List<Long> hers =
++        db.sql(
++                "SELECT a.id FROM attempt a JOIN learner l ON l.id = a.learner_id"
++                    + " WHERE l.name = 'ada' ORDER BY a.id DESC")
++            .query(Long.class)
++            .list();
++    assertThat(ids(list, "id")).containsExactlyElementsOf(hers).doesNotContain(other);
++    assertThat(ids(list, "id")).contains(done, open, retry);
++    JsonNode first = list.get(hers.indexOf(done));
++    assertThat(first.get("title").asString()).isEqualTo("Fractions and percentages");
++    assertThat(first.get("retryOf").isNull()).isTrue();
++    assertThat(first.get("submitted").asBoolean()).isTrue();
++    assertThat(first.get("score").asInt()).isEqualTo(1);
++    assertThat(first.get("questions").asInt()).isEqualTo(5);
++    JsonNode second = list.get(hers.indexOf(open));
++    assertThat(second.get("submitted").asBoolean()).isFalse();
++    assertThat(second.get("score").isNull()).isTrue();
++    assertThat(list.get(hers.indexOf(retry)).get("retryOf").asLong()).isEqualTo(done);
++    assertThat(ids(body(read("ben", "/attempts")), "id"))
++        .contains(other)
++        .doesNotContain(done, open, retry);
++  }
++
++  @Test
++  void g2_the_list_needs_a_sign_in() throws Exception {
++    problem(web.perform(get("/api/attempts")).andReturn().getResponse(), 401);
++  }
++
+   // --- F. Errors
+ 
+   @ParameterizedTest
