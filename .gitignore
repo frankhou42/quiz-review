@@ -1,0 +1,7 @@
+target/
+node_modules/
+dist/
+/out/
+/data/
+test-results/
+playwright-report/
