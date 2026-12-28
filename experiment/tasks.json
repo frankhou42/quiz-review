@@ -1,0 +1,80 @@
+[
+  {
+    "id": "history",
+    "ask": "Add GET /api/attempts to the server. It returns the learner's attempts as a list of {id, title, retryOf, submitted, score, questions}.",
+    "criteria": [
+      "Only the signed-in learner's own attempts, the newest first.",
+      "`score` is null while an attempt isn't submitted. `questions` is the number of questions in that attempt, so a retry has fewer.",
+      "A learner without attempts gets an empty list.",
+      "Without a sign-in: 401."
+    ]
+  },
+  {
+    "id": "best",
+    "ask": "Add GET /api/quizzes/{id}/best to the server. It returns the learner's best result for a quiz as {attemptId, score, questions}.",
+    "criteria": [
+      "Only full attempts count. A retry of missed questions has fewer questions and never counts.",
+      "Only the learner's own submitted attempts count. With equal scores, the earlier attempt wins.",
+      "If the learner has no submitted attempt of this quiz yet: 404 with a message. A quiz that doesn't exist: also 404."
+    ]
+  },
+  {
+    "id": "delete",
+    "ask": "Add DELETE /api/attempts/{id} to the server, so that a learner can delete an attempt. It answers 204.",
+    "criteria": [
+      "Another learner's attempt, or one that doesn't exist: 404, and nothing is deleted.",
+      "Deleting an attempt also deletes its retries, and the retries of those.",
+      "Deleting the same attempt again: 404."
+    ]
+  },
+  {
+    "id": "notes",
+    "ask": "Add PUT /api/attempts/{id}/questions/{questionId}/note with the body {\"note\": \"...\"} to the server. It answers 204. The review then shows the learner's note for each missed question as `note`.",
+    "criteria": [
+      "`note` is null in the review if there is none. A blank note removes it.",
+      "At most 500 characters after trimming, else 400 and the old note stays. A missing note: 400.",
+      "Only for submitted attempts, else 409.",
+      "Another learner's attempt: 404. A question that isn't in the attempt: 404."
+    ]
+  },
+  {
+    "id": "draft",
+    "ask": "Add PUT /api/attempts/{id}/draft to the server. It has the same body as submit, saves the answers without submitting, and answers 204. GET /api/attempts/{id} then returns the saved choice of each question as `chosen`.",
+    "criteria": [
+      "`chosen` is null for a question without a saved answer.",
+      "A draft replaces the whole draft before it: a question that is missing in the new draft has no saved answer any more.",
+      "The answers are checked as in submit: 400, and the old draft stays.",
+      "After submitting: 409. Another learner's attempt: 404.",
+      "Submitting counts only the answers in the submission, not the draft."
+    ]
+  },
+  {
+    "id": "stats",
+    "ask": "Add GET /api/me/stats to the server. It returns {attempts, answered, right, skipped} for the learner.",
+    "criteria": [
+      "Only submitted attempts count, retries included. All four are 0 for a learner without any.",
+      "`answered` is the number of questions with an answer, `right` how many of these were right, `skipped` how many had no answer.",
+      "Only the learner's own attempts."
+    ]
+  },
+  {
+    "id": "flag",
+    "ask": "Add POST /api/questions/{id}/flag with the body {\"reason\": \"...\"} to the server, so that a learner can report a bad question. It answers 201. GET /api/flags returns the learner's own flags as a list of {questionId, reason}.",
+    "criteria": [
+      "`reason` is one of WRONG_ANSWER, UNCLEAR, TYPO. Anything else, or none: 400, and nothing is saved.",
+      "One flag for each learner and question: flagging again changes the reason and answers 201, also when two requests arrive at the same moment.",
+      "A learner can only flag a question that was in one of their submitted attempts. Otherwise 404, the same as for a question that doesn't exist.",
+      "GET /api/flags is ordered by questionId."
+    ]
+  },
+  {
+    "id": "single",
+    "ask": "Add POST /api/attempts/{id}/questions/{questionId}/check with the body {\"choice\": 2} to the server. It lets a learner practise one missed question again from the review and returns {right}.",
+    "criteria": [
+      "It returns {\"right\": true} or {\"right\": false} and nothing else: not the right choice, not the explanation.",
+      "It never changes the attempt, its score or its review.",
+      "Only for questions that were missed in this submitted attempt. A question that was answered correctly or isn't in the attempt: 404. An attempt that isn't submitted: 409. Another learner's attempt: 404.",
+      "A choice that the question doesn't have, or no choice: 400."
+    ]
+  }
+]
