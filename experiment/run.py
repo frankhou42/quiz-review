@@ -48,7 +48,7 @@ def workspace(way: str) -> Path:
         (folder / "AGENTS.md").unlink()
         (folder / "ACCEPTANCE.md").unlink()
     subprocess.run("git init -q && git add -A && git -c user.name=x -c user.email=x@example.com"
-                   " commit -qm start", shell=True, cwd=folder, check=True)  # fmt: skip
+                   " commit -qm start && git tag start", shell=True, cwd=folder, check=True)  # fmt: skip
     return folder
 
 
@@ -80,7 +80,12 @@ def check(folder: Path, task: str) -> dict:
         shutil.copy(f, tests)
     old = subprocess.run(["git", "show", f"{BASE}:server/src/test/java/quiz/ApiTest.java"],
                          cwd=ROOT, capture_output=True, check=True)  # fmt: skip
-    (tests / "ApiTest.java").write_bytes(old.stdout)
+    text = old.stdout.decode()
+    if task == "draft":  # this task adds a field that the older test for A2 doesn't allow
+        fields = 'List.of("id", "text", "choices")'
+        assert fields in text
+        text = text.replace(fields, 'List.of("id", "text", "choices", "chosen")')
+    (tests / "ApiTest.java").write_text(text)
     shutil.rmtree(folder / "server/target", ignore_errors=True)
     r = subprocess.run(["mvn", "-q", "-B", "-o", "test"], cwd=folder / "server",
                        capture_output=True, text=True, timeout=600)  # fmt: skip
@@ -132,7 +137,7 @@ def one(task: dict, way: str, out: Path) -> dict:
             break
         text = "Some tests of ours fail with your change:\n\n" + checks[-1]["says"]
     subprocess.run(["git", "add", "-A"], cwd=folder)
-    diff = subprocess.run(["git", "diff", "--cached", "--", ":!*/target/*"], cwd=folder,
+    diff = subprocess.run(["git", "diff", "--cached", "start", "--", ":!*/target/*"], cwd=folder,
                           capture_output=True, text=True).stdout  # fmt: skip
     name = f"{task['id']}-{way}"
     (out / "transcripts").mkdir(parents=True, exist_ok=True)

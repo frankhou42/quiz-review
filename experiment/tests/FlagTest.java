@@ -3,7 +3,10 @@ package quiz;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.test.annotation.DirtiesContext;
 
+/** Every test gets its own database. In the first run they shared one, and saw each other's flags. */
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class FlagTest extends Base {
   private Reply flag(String who, long q, String reason) throws Exception {
     return call(who, "POST", "/questions/" + q + "/flag", "{\"reason\": \"" + reason + "\"}");
