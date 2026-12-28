@@ -15,3 +15,10 @@ The agent is Claude Code. Every entry is a mistake that really happened, in the 
 - **Caught by:** the first test run.
 - **Fix:** The test now looks for `quiz.A`, which is how a class name of this package would start.
 - **Rule:** none. It cost one run.
+
+## 3. The accessibility test couldn't start
+
+- **What:** The test opened its page with `browser.newPage()`. The axe library refuses such pages.
+- **Caught by:** the first run of the browser tests.
+- **Fix:** The test uses the page that Playwright gives it, and sets the width and the colour scheme there.
+- **Rule:** none.
